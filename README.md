@@ -1,38 +1,34 @@
 # Chrome Audio Teleprompter
 
-A simple, calm, zero-learning-curve live audio-to-text teleprompter. Choose a persona, paste your API key, click **Listen to this tab**, and read live replies in large high-contrast text.
+A calm, zero-learning-curve live PC speaker-audio loopback teleprompter with editable Personas, Focus Mode, and a live Wi-Fi second-screen viewer for tablets and phones—with **no Chrome tab sharing and no browser sharing banner**.
 
-## What's Inside
+## Key Features
 
-- **One-Click Listening (`Listen to this tab`)**: Captures Chrome tab audio directly (or system speaker loopback inside the Windows desktop app) and streams live replies onto the stage. Includes a built-in live sample preview with no API key required.
-- **Simple Editable Personas (`Manage Personas`)**: Create, edit, save, select, and delete personas with strictly three fields: **Name**, **System Prompt**, and **Knowledge Base**.
-- **Auto-Detected Single API Key Field**: Paste an OpenAI (`sk-…`), Groq (`gsk_…`), Gemini (`AIza…`), Anthropic (`sk-ant-…`), or OpenRouter (`sk-or-…`) key once. Stored strictly in browser `localStorage` on your device.
-- **Locked-In Optical Typography & Focus Mode (`F` / `Esc`)**: Uses **Geist** (with Inter fallback) at `38 px` on the main stage and `58 px` in Focus Mode, displaying strictly 3 single-row lines with soft teal (`#2dd4bf`) active-line highlighting and a subtle floating control bar (`Listen`, `←`, line counter, `→`, `Exit Esc`).
+- **Direct PC Speaker Audio Loopback (Zero Browser Banner)**:
+  - **On Linux (`server.py`)**: Captures your default speaker monitor directly via `parec` + local **Vosk** speech-to-text + streaming LLM replies (`NVIDIA NIM`, `OpenAI`, `Groq`, `Gemini`, `Anthropic`, `OpenRouter`).
+  - **On Windows (`Chrome-Audio-Teleprompter-Setup-1.2.0.exe` / `Portable-1.2.0.exe`)**: Captures system speaker audio directly via silent **Windows WASAPI loopback** inside Electron—no browser tab picker and no Chrome sharing bar.
+- **Live Wi-Fi Tablet Viewer**: Both the Linux server (`http://<lan-ip>:8080`) and Windows desktop app (`http://<lan-ip>:8788`) automatically expose a read-only live teleprompter on your local network. Click **Tablet Link** in the top bar and open it on an iPad, Android tablet, or phone to read live replies at the same time.
+- **Simple Editable Personas (`Manage Personas`)**: Strictly three fields—**Name**, **System Prompt**, and **Knowledge Base**—saved locally and hot-reloaded without disconnecting audio.
+- **Locked-In Optical Typography & Focus Mode (`F` / `Esc`)**: Uses **Geist** at `38 px` on the main stage and `58 px` in Focus Mode, displaying strictly 3 single-row lines with soft teal (`#2dd4bf`) active-line highlighting and a nearly invisible floating control bar.
 
-## Run Locally
+## Running Locally
 
-### Static Web Preview
-Serve the root folder with any static HTTP server (or deploy directly to Vercel):
+### Linux (PC Speaker Loopback + Local Vosk STT)
 
 ```bash
-python3 -m http.server 8080
+python3 server.py --port 8080
 ```
 
-### Windows Desktop App
+Open `http://127.0.0.1:8080/` on the PC and open the **Tablet Link** (`http://<your-wifi-ip>:8080/?mode=viewer`) on any tablet or phone on the same Wi-Fi network.
+
+### Windows 10/11 Desktop App
+
+Download `Chrome-Audio-Teleprompter-Portable-1.2.0.exe` or `Chrome-Audio-Teleprompter-Setup-1.2.0.exe` from **GitHub Releases**, or build locally:
 
 ```bash
 npm install
 npm start
-```
-
-Build the Windows x64 NSIS Setup installer and single-file Portable `.exe` on Windows:
-
-```bash
 npm run dist:win
 ```
 
-Or package an unpacked `win32-x64` folder from Linux/macOS/Windows:
-
-```bash
-npm run pack:win-local
-```
+When prompted once by Windows Defender Firewall on first launch, allow Private network access so tablets on your Wi-Fi can open the **Tablet Link** (`http://<windows-wifi-ip>:8788/?mode=viewer`).

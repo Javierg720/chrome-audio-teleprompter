@@ -20,7 +20,7 @@ const MIME_TYPES = {
 let mainWindow = null;
 let lanServer = null;
 let lanPort = 0;
-let latestSnapshot = { type: 'snapshot', listening: false, partial: '', turns: [] };
+let latestSnapshot = { type: 'snapshot', listening: false, partial: '', question: '', reply: '', state: 'idle' };
 const sseClients = new Set();
 
 function findLanIPv4() {

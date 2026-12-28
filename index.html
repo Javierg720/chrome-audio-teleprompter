@@ -763,12 +763,17 @@
     <header class="topbar">
       <div class="brand">
         <span class="live-dot" id="live-dot" data-active="false" aria-hidden="true"></span>
-        <h1 class="brand-name">Chrome Audio Teleprompter</h1>
+        <h1 class="brand-name" id="brand-name">Chrome Audio Teleprompter</h1>
       </div>
 
-      <button class="btn btn-ghost" type="button" id="focus-toggle" aria-pressed="false" title="Enter Focus Mode (F)">
-        Focus Mode
-      </button>
+      <div class="control-row">
+        <button class="btn btn-ghost" type="button" id="tablet-link-btn" hidden title="Copy link to read this teleprompter live on a tablet or phone on your Wi-Fi">
+          Tablet Link
+        </button>
+        <button class="btn btn-ghost" type="button" id="focus-toggle" aria-pressed="false" title="Enter Focus Mode (F)">
+          Focus Mode
+        </button>
+      </div>
     </header>
 
     <!-- Effortless 2-Part Setup Strip: Persona + API Key -->
@@ -795,7 +800,7 @@
             type="password"
             autocomplete="off"
             spellcheck="false"
-            placeholder="Paste OpenAI, Groq, or Gemini API key…"
+            placeholder="Optional: OpenAI, Groq, NVIDIA, Gemini, or Anthropic key…"
           >
           <button class="btn btn-ghost" type="button" id="clear-key-btn" hidden>Clear</button>
         </div>
@@ -803,13 +808,13 @@
     </section>
 
     <!-- Single Unmistakable Primary Action -->
-    <section class="hero-action" aria-label="Tab audio capture">
+    <section class="hero-action" aria-label="PC audio loopback capture">
       <button class="listen-cta" type="button" id="listen-btn" data-listening="false">
         <span class="cta-icon" aria-hidden="true"></span>
-        <span id="listen-btn-label">Listen to this tab</span>
+        <span id="listen-btn-label">Listen to PC audio</span>
       </button>
       <p class="status-line" id="status-line" role="status">
-        Share any Chrome tab with audio to generate live replies.
+        Listens directly to your PC's speaker audio — no tab sharing or browser banner.
         <button class="demo-inline-btn" type="button" id="preview-demo-btn">Try a live sample</button>
       </p>
     </section>
@@ -1177,10 +1182,23 @@
     }
 
     /* ========================================================================
-       ZERO-CONFIG PROVIDER DETECTION, TAB AUDIO STT & LIVE LLM STREAMING
+       PROVIDER DETECTION, LOCAL PC LOOPBACK (LINUX & WINDOWS) & TABLET VIEWER
        ======================================================================== */
+    const isDesktopApp = Boolean(window.teleprompterDesktop?.isDesktop);
+    const isRemoteLanDevice = !isDesktopApp && location.hostname !== '127.0.0.1' && location.hostname !== 'localhost';
+    const isViewerMode = new URLSearchParams(location.search).get('mode') === 'viewer' || isRemoteLanDevice;
+
+    let serverStatus = {
+      loopbackAvailable: false,
+      monitor: '',
+      defaultKeyConfigured: false,
+      defaultProvider: null,
+      viewerUrl: null
+    };
+
     function detectProvider(key) {
       if (!key) return null;
+      if (key.startsWith('nvapi-')) return 'nvidia';
       if (key.startsWith('gsk_')) return 'groq';
       if (key.startsWith('sk-ant-')) return 'anthropic';
       if (key.startsWith('AIza')) return 'gemini';
@@ -1190,6 +1208,7 @@
 
     function providerLabel(provider) {
       return {
+        nvidia: 'NVIDIA',
         groq: 'Groq',
         anthropic: 'Anthropic',
         gemini: 'Gemini',
@@ -1198,11 +1217,61 @@
       }[provider] || 'API';
     }
 
+    function buildActiveConfigMessage() {
+      const persona = getActivePersona();
+      return {
+        type: 'config',
+        systemPrompt: persona?.systemPrompt || '',
+        knowledgeBase: persona?.knowledgeBase || '',
+        apiKey: apiKey || ''
+      };
+    }
+
+    function pushLiveConfig() {
+      if (activeSession?.socket && activeSession.socket.readyState === WebSocket.OPEN) {
+        activeSession.socket.send(JSON.stringify(buildActiveConfigMessage()));
+      }
+    }
+
+    function publishViewerSnapshot(partialText = '') {
+      if (isViewerMode) return;
+      const snap = {
+        type: 'snapshot',
+        listening: Boolean(activeSession),
+        partial: partialText,
+        question: currentQuestion,
+        reply: currentReply,
+        state: prompterState
+      };
+      if (window.teleprompterDesktop?.pushSnapshot) {
+        try { window.teleprompterDesktop.pushSnapshot(snap); } catch {}
+      } else if (serverStatus.loopbackAvailable && activeSession?.mode !== 'loopback') {
+        fetch('/api/snapshot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(snap)
+        }).catch(() => {});
+      }
+    }
+
+    function setupTabletLinkButton(url) {
+      const btn = document.getElementById('tablet-link-btn');
+      if (!btn || !url || isViewerMode) return;
+      serverStatus.viewerUrl = url;
+      try {
+        const parsed = new URL(url);
+        btn.textContent = `Tablet: ${parsed.host}`;
+      } catch {
+        btn.textContent = 'Tablet Link';
+      }
+      btn.hidden = false;
+    }
+
     function buildSystemInstructions() {
       const persona = getActivePersona();
       const parts = [
         'You are generating a live spoken teleprompter response for the user to read aloud right now.',
-        'Write in natural first-person spoken English, 1 to 3 concise sentences (under 45 words), with zero markdown, zero bullet points, and zero stage directions.',
+        'Write natural first-person spoken English in 1 to 3 concise sentences (under 45 words), with no markdown, no bullets, and no stage directions.',
         persona?.systemPrompt ? `Persona Style:\n${persona.systemPrompt}` : '',
         persona?.knowledgeBase ? `Knowledge Base:\n${persona.knowledgeBase}` : ''
       ];
@@ -1245,256 +1314,8 @@
       return btoa(binary);
     }
 
-    async function transcribeAndReplyFromAudio(wavBlob, sessionRef) {
-      const provider = detectProvider(apiKey);
-      if (!provider) return;
-
-      if (provider === 'gemini') {
-        showPartial('Listening & drafting reply…');
-        const b64 = await blobToBase64(wavBlob);
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: buildSystemInstructions() }] },
-              contents: [{
-                role: 'user',
-                parts: [
-                  { inlineData: { mimeType: 'audio/wav', data: b64 } },
-                  { text: 'Return JSON with keys "heard" (exact transcription of what was said, or empty string if silence/noise) and "reply" (the spoken teleprompter response).' }
-                ]
-              }],
-              generationConfig: { responseMimeType: 'application/json', temperature: 0.4 }
-            })
-          }
-        );
-        if (!res.ok) throw new Error(`Gemini error (${res.status})`);
-        const data = await res.json();
-        const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-        const parsed = JSON.parse(raw);
-        if (sessionRef !== activeSession) return;
-        showPartial('');
-        if (parsed.heard && parsed.heard.trim().length > 2) {
-          await animateReplyOnStage(parsed.heard.trim(), parsed.reply || '');
-        }
-        return;
-      }
-
-      if (provider !== 'groq' && provider !== 'openai') {
-        throw new Error('Use an OpenAI (sk-…), Groq (gsk_…), or Gemini (AIza…) key for direct tab audio transcription.');
-      }
-
-      showPartial('Transcribing tab audio…');
-      const sttUrl = provider === 'groq'
-        ? 'https://api.groq.com/openai/v1/audio/transcriptions'
-        : 'https://api.openai.com/v1/audio/transcriptions';
-      const sttModel = provider === 'groq' ? 'whisper-large-v3-turbo' : 'whisper-1';
-
-      const form = new FormData();
-      form.append('file', wavBlob, 'tab.wav');
-      form.append('model', sttModel);
-      form.append('language', 'en');
-
-      const sttRes = await fetch(sttUrl, {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${apiKey}` },
-        body: form
-      });
-      if (!sttRes.ok) throw new Error(`${providerLabel(provider)} speech-to-text error (${sttRes.status})`);
-      const sttJson = await sttRes.json();
-      const heard = (sttJson?.text || '').trim();
-      if (sessionRef !== activeSession) return;
-
-      if (!heard || heard.length < 3) {
-        showPartial('');
-        return;
-      }
-
-      await streamLlmReplyForQuestion(heard, sessionRef);
-    }
-
-    async function streamLlmReplyForQuestion(questionText, sessionRef) {
-      stopAutoPace();
-      showPartial('');
-      currentQuestion = questionText;
-      currentReply = '';
-      prompterState = 'drafting';
-      activeLineIndex = 0;
-      renderPrompter({ preserveLine: false });
-
-      const provider = detectProvider(apiKey);
-      if (!provider) {
-        const fallback = synthesizeLocalReply(questionText);
-        await animateReplyOnStage(questionText, fallback, sessionRef);
-        return;
-      }
-
-      const sys = buildSystemInstructions();
-
-      if (provider === 'anthropic') {
-        const res = await fetch('https://api.anthropic.com/v1/messages', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-api-key': apiKey,
-            'anthropic-version': '2023-06-01',
-            'anthropic-dangerous-direct-browser-access': 'true'
-          },
-          body: JSON.stringify({
-            model: 'claude-3-5-haiku-latest',
-            max_tokens: 150,
-            system: sys,
-            messages: [{ role: 'user', content: questionText }]
-          })
-        });
-        if (!res.ok) throw new Error(`Anthropic error (${res.status})`);
-        const data = await res.json();
-        const text = data?.content?.[0]?.text?.trim() || '';
-        await animateReplyOnStage(questionText, text, sessionRef);
-        return;
-      }
-
-      if (provider === 'gemini') {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: sys }] },
-              contents: [{ role: 'user', parts: [{ text: questionText }] }],
-              generationConfig: { maxOutputTokens: 150, temperature: 0.4 }
-            })
-          }
-        );
-        if (!res.ok) throw new Error(`Gemini error (${res.status})`);
-        const data = await res.json();
-        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
-        await animateReplyOnStage(questionText, text, sessionRef);
-        return;
-      }
-
-      const chatUrl = provider === 'groq'
-        ? 'https://api.groq.com/openai/v1/chat/completions'
-        : provider === 'openrouter'
-          ? 'https://openrouter.ai/api/v1/chat/completions'
-          : 'https://api.openai.com/v1/chat/completions';
-      const chatModel = provider === 'groq'
-        ? 'llama-3.3-70b-versatile'
-        : provider === 'openrouter'
-          ? 'openai/gpt-4o-mini'
-          : 'gpt-4o-mini';
-
-      const res = await fetch(chatUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${apiKey}`
-        },
-        body: JSON.stringify({
-          model: chatModel,
-          stream: true,
-          max_tokens: 150,
-          temperature: 0.4,
-          messages: [
-            { role: 'system', content: sys },
-            { role: 'user', content: questionText }
-          ]
-        })
-      });
-
-      if (!res.ok || !res.body) throw new Error(`${providerLabel(provider)} API error (${res.status})`);
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        if (sessionRef && sessionRef !== activeSession) {
-          reader.cancel().catch(() => {});
-          return;
-        }
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith('data:')) continue;
-          const payload = trimmed.slice(5).trim();
-          if (!payload || payload === '[DONE]') continue;
-          try {
-            const delta = JSON.parse(payload)?.choices?.[0]?.delta?.content;
-            if (delta) {
-              currentReply += delta;
-              renderPrompter({ preserveLine: true });
-            }
-          } catch {}
-        }
-      }
-
-      prompterState = 'ready';
-      activeLineIndex = 0;
-      renderPrompter({ preserveLine: false });
-      startAutoPace();
-    }
-
-    function synthesizeLocalReply(question) {
-      const persona = getActivePersona();
-      const kb = (persona?.knowledgeBase || '').trim();
-      const sentences = kb.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(s => s.length > 18);
-      if (sentences.length > 0) {
-        const words = question.toLowerCase().split(/\W+/).filter(w => w.length > 3);
-        let best = sentences[0];
-        let bestScore = -1;
-        for (const s of sentences) {
-          const score = words.reduce((n, w) => n + (s.toLowerCase().includes(w) ? 1 : 0), 0);
-          if (score > bestScore) {
-            bestScore = score;
-            best = s;
-          }
-        }
-        return best;
-      }
-      return SAMPLE_TURNS[0].reply;
-    }
-
-    async function animateReplyOnStage(question, replyText, sessionRef = null) {
-      stopAutoPace();
-      showPartial('');
-      currentQuestion = question;
-      currentReply = '';
-      prompterState = 'drafting';
-      activeLineIndex = 0;
-      renderPrompter({ preserveLine: false });
-
-      const words = (replyText || '').trim().split(/\s+/).filter(Boolean);
-      let built = '';
-      for (let i = 0; i < words.length; i++) {
-        if (sessionRef && sessionRef !== activeSession) return;
-        built += (i === 0 ? '' : ' ') + words[i];
-        currentReply = built;
-        renderPrompter({ preserveLine: true });
-        await new Promise(r => setTimeout(r, 32));
-      }
-
-      prompterState = 'ready';
-      activeLineIndex = 0;
-      renderPrompter({ preserveLine: false });
-      startAutoPace();
-    }
-
-    /* ========================================================================
-       TAB AUDIO CAPTURE WORKLET & LIVE SESSION CONTROLLER
-       ======================================================================== */
-    let activeSession = null;
-    let sampleIndex = 0;
-
-    const WORKLET_CODE = `
-      class TabPcmCapture extends AudioWorkletProcessor {
+    const WASAPI_WORKLET_CODE = `
+      class WasapiPcmCapture extends AudioWorkletProcessor {
         constructor() {
           super();
           this.buf = new Float32Array(2048);
@@ -1513,8 +1334,271 @@
           return true;
         }
       }
-      registerProcessor('tab-pcm-capture', TabPcmCapture);
+      registerProcessor('wasapi-pcm-capture', WasapiPcmCapture);
     `;
+
+    async function desktopTranscribeAndReply(wavBlob, sessionRef) {
+      const provider = detectProvider(apiKey);
+      if (!provider) return;
+
+      if (provider === 'gemini') {
+        showPartial('Listening & drafting reply…');
+        const b64 = await blobToBase64(wavBlob);
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: buildSystemInstructions() }] },
+              contents: [{
+                role: 'user',
+                parts: [
+                  { inlineData: { mimeType: 'audio/wav', data: b64 } },
+                  { text: 'Return JSON with keys "heard" (exact transcription of speech, or empty string if noise) and "reply" (the spoken teleprompter response).' }
+                ]
+              }],
+              generationConfig: { responseMimeType: 'application/json', temperature: 0.4 }
+            })
+          }
+        );
+        if (!res.ok) throw new Error(`Gemini error (${res.status})`);
+        const data = await res.json();
+        const parsed = JSON.parse(data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}');
+        if (sessionRef !== activeSession) return;
+        showPartial('');
+        if (parsed.heard && parsed.heard.trim().length > 2) {
+          await animateReplyOnStage(parsed.heard.trim(), parsed.reply || '', sessionRef);
+        }
+        return;
+      }
+
+      if (provider !== 'groq' && provider !== 'openai') {
+        throw new Error('Use an OpenAI (sk-…), Groq (gsk_…), or Gemini (AIza…) key on Windows for live audio transcription.');
+      }
+
+      showPartial('Transcribing PC audio…');
+      const sttUrl = provider === 'groq'
+        ? 'https://api.groq.com/openai/v1/audio/transcriptions'
+        : 'https://api.openai.com/v1/audio/transcriptions';
+      const form = new FormData();
+      form.append('file', wavBlob, 'loopback.wav');
+      form.append('model', provider === 'groq' ? 'whisper-large-v3-turbo' : 'whisper-1');
+      form.append('language', 'en');
+
+      const sttRes = await fetch(sttUrl, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${apiKey}` },
+        body: form
+      });
+      if (!sttRes.ok) throw new Error(`${providerLabel(provider)} STT error (${sttRes.status})`);
+      const heard = ((await sttRes.json())?.text || '').trim();
+      if (sessionRef !== activeSession) return;
+      if (!heard || heard.length < 3) {
+        showPartial('');
+        return;
+      }
+
+      stopAutoPace();
+      showPartial('');
+      currentQuestion = heard;
+      currentReply = '';
+      prompterState = 'drafting';
+      activeLineIndex = 0;
+      renderPrompter({ preserveLine: false });
+      publishViewerSnapshot('');
+
+      const chatUrl = provider === 'groq'
+        ? 'https://api.groq.com/openai/v1/chat/completions'
+        : 'https://api.openai.com/v1/chat/completions';
+      const res = await fetch(chatUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model: provider === 'groq' ? 'llama-3.3-70b-versatile' : 'gpt-4o-mini',
+          stream: true,
+          max_tokens: 150,
+          temperature: 0.45,
+          messages: [
+            { role: 'system', content: buildSystemInstructions() },
+            { role: 'user', content: heard }
+          ]
+        })
+      });
+      if (!res.ok || !res.body) throw new Error(`${providerLabel(provider)} reply error (${res.status})`);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (sessionRef !== activeSession) {
+          reader.cancel().catch(() => {});
+          return;
+        }
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() || '';
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const payload = trimmed.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          try {
+            const delta = JSON.parse(payload)?.choices?.[0]?.delta?.content;
+            if (delta) {
+              currentReply += delta;
+              renderPrompter({ preserveLine: true });
+              publishViewerSnapshot('');
+            }
+          } catch {}
+        }
+      }
+      prompterState = 'ready';
+      activeLineIndex = 0;
+      renderPrompter({ preserveLine: false });
+      publishViewerSnapshot('');
+      startAutoPace();
+    }
+
+    async function startDesktopWasapiLoopbackSession() {
+      if (!apiKey) {
+        document.getElementById('api-key-input').focus();
+        setListeningUI(false, 'Paste an OpenAI (sk-…), Groq (gsk_…), or Gemini (AIza…) key above for Windows PC loopback — or', true);
+        return;
+      }
+      const session = { mode: 'wasapi', timers: new Set() };
+      activeSession = session;
+      setListeningUI(true, 'Connecting to Windows PC speaker loopback…');
+      publishViewerSnapshot('');
+
+      try {
+        // Inside Electron desktop app, main.js intercepts getDisplayMedia silently with audio: 'loopback' (no picker, no banner)
+        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+        if (session !== activeSession) {
+          stream.getTracks().forEach(t => t.stop());
+          return;
+        }
+        stream.getVideoTracks().forEach(t => { t.enabled = false; });
+        const audioTrack = stream.getAudioTracks()[0];
+        if (!audioTrack) {
+          stream.getTracks().forEach(t => t.stop());
+          stopListening('Windows loopback audio stream unavailable.');
+          return;
+        }
+
+        const ctx = new AudioContext({ sampleRate: 16000 });
+        await ctx.resume();
+        const blobUrl = URL.createObjectURL(new Blob([WASAPI_WORKLET_CODE], { type: 'application/javascript' }));
+        await ctx.audioWorklet.addModule(blobUrl);
+        URL.revokeObjectURL(blobUrl);
+
+        const source = ctx.createMediaStreamSource(new MediaStream([audioTrack]));
+        const worklet = new AudioWorkletNode(ctx, 'wasapi-pcm-capture');
+
+        session.cleanup = () => {
+          try { worklet.disconnect(); source.disconnect(); } catch {}
+          stream.getTracks().forEach(t => t.stop());
+          ctx.close().catch(() => {});
+        };
+
+        const preRoll = [];
+        let chunks = [];
+        let speaking = false;
+        let quietChunks = 0;
+        let busy = false;
+
+        worklet.port.onmessage = ({ data }) => {
+          if (session !== activeSession) return;
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+          const rms = Math.sqrt(sum / data.length);
+
+          if (rms > 0.013) {
+            if (!speaking) {
+              speaking = true;
+              chunks = [...preRoll];
+              preRoll.length = 0;
+              showPartial('Hearing PC speaker audio…');
+            }
+            quietChunks = 0;
+            chunks.push(data);
+          } else if (speaking) {
+            chunks.push(data);
+            quietChunks += 1;
+            if (quietChunks >= 5 || chunks.length >= 102) {
+              const utterance = chunks;
+              chunks = [];
+              speaking = false;
+              quietChunks = 0;
+              const total = utterance.reduce((n, a) => n + a.length, 0);
+              if (total >= 7200 && !busy) {
+                busy = true;
+                const merged = new Float32Array(total);
+                let off = 0;
+                for (const part of utterance) { merged.set(part, off); off += part.length; }
+                const wav = encodeWav16k(merged, ctx.sampleRate);
+                desktopTranscribeAndReply(wav, session)
+                  .catch(err => {
+                    if (session === activeSession) {
+                      showPartial('');
+                      setListeningUI(true, err.message || 'Check your API key.', true);
+                    }
+                  })
+                  .finally(() => {
+                    busy = false;
+                    if (session === activeSession) {
+                      setListeningUI(true, 'Listening directly to Windows PC speaker audio — no browser banner.');
+                    }
+                  });
+              } else if (!busy) {
+                showPartial('');
+              }
+            }
+          } else {
+            preRoll.push(data);
+            if (preRoll.length > 3) preRoll.shift();
+          }
+        };
+
+        source.connect(worklet);
+        setListeningUI(true, 'Listening directly to Windows PC speaker audio — no browser banner.');
+      } catch (err) {
+        stopListening(err?.message || 'Could not start Windows speaker loopback.');
+      }
+    }
+
+    async function animateReplyOnStage(question, replyText, sessionRef = null) {
+      stopAutoPace();
+      showPartial('');
+      currentQuestion = question;
+      currentReply = '';
+      prompterState = 'drafting';
+      activeLineIndex = 0;
+      renderPrompter({ preserveLine: false });
+      publishViewerSnapshot('');
+
+      const words = (replyText || '').trim().split(/\s+/).filter(Boolean);
+      let built = '';
+      for (let i = 0; i < words.length; i++) {
+        if (sessionRef && sessionRef !== activeSession) return;
+        built += (i === 0 ? '' : ' ') + words[i];
+        currentReply = built;
+        renderPrompter({ preserveLine: true });
+        publishViewerSnapshot('');
+        await new Promise(r => setTimeout(r, 32));
+      }
+
+      prompterState = 'ready';
+      activeLineIndex = 0;
+      renderPrompter({ preserveLine: false });
+      publishViewerSnapshot('');
+      startAutoPace();
+    }
+
+    let activeSession = null;
+    let sampleIndex = 0;
 
     function setListeningUI(listening, statusMessage, isError = false) {
       const btn = document.getElementById('listen-btn');
@@ -1524,7 +1608,7 @@
       const statusEl = document.getElementById('status-line');
 
       btn.dataset.listening = String(listening);
-      label.textContent = listening ? 'Stop listening' : 'Listen to this tab';
+      label.textContent = listening ? 'Stop listening' : 'Listen to PC audio';
       dot.dataset.active = String(listening);
       hudBtn.textContent = listening ? 'Stop' : 'Listen';
 
@@ -1532,7 +1616,7 @@
       statusEl.replaceChildren();
       statusEl.append(document.createTextNode(statusMessage + ' '));
 
-      if (!listening) {
+      if (!listening && !isViewerMode) {
         const sampleBtn = document.createElement('button');
         sampleBtn.type = 'button';
         sampleBtn.className = 'demo-inline-btn';
@@ -1547,6 +1631,7 @@
       const span = document.getElementById('partial-text');
       bar.hidden = !text;
       span.textContent = text || '';
+      if (!isViewerMode) publishViewerSnapshot(text || '');
     }
 
     function stopListening(message = 'Stopped listening.') {
@@ -1560,159 +1645,143 @@
       if (session.cleanup) {
         try { session.cleanup(); } catch {}
       }
+      if (session.socket && session.socket.readyState <= WebSocket.OPEN) {
+        try { session.socket.close(); } catch {}
+      }
       showPartial('');
       setListeningUI(false, message, false);
+      publishViewerSnapshot('');
     }
 
-    async function startRealTabAudioSession() {
+    function startPcLoopbackSession() {
       if (activeSession) {
         stopListening();
         return;
       }
 
-      if (!apiKey) {
-        document.getElementById('api-key-input').focus();
-        setListeningUI(false, 'Paste your API key above to transcribe live tab audio — or', true);
+      if (isDesktopApp && !serverStatus.loopbackAvailable) {
+        startDesktopWasapiLoopbackSession();
         return;
       }
 
-      const provider = detectProvider(apiKey);
-      if (provider === 'anthropic' || provider === 'openrouter') {
-        setListeningUI(false, 'Paste an OpenAI (sk-…), Groq (gsk_…), or Gemini (AIza…) key so tab audio speech-to-text works — or', true);
+      if (!serverStatus.loopbackAvailable) {
+        setListeningUI(false, 'Local PC loopback server is not reachable. Start server.py — or', true);
         return;
       }
 
-      if (!navigator.mediaDevices?.getDisplayMedia) {
-        setListeningUI(false, 'Tab audio sharing requires desktop Chrome —', true);
-        return;
-      }
-
-      const session = { mode: 'tab', timers: new Set() };
+      const session = { mode: 'loopback', timers: new Set(), ready: false };
       activeSession = session;
-      setListeningUI(true, 'Choose a Chrome tab and turn on "Also share tab audio"…');
+      setListeningUI(true, 'Connecting to PC speaker loopback (no browser banner)…');
 
-      try {
-        const stream = await navigator.mediaDevices.getDisplayMedia({
-          video: { displaySurface: 'browser' },
-          audio: {
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false,
-            suppressLocalAudioPlayback: false
-          },
-          preferCurrentTab: false,
-          selfBrowserSurface: 'exclude'
-        });
+      const wsUrl = new URL('/listen', location.href);
+      wsUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const socket = new WebSocket(wsUrl);
+      session.socket = socket;
 
-        if (session !== activeSession) {
-          stream.getTracks().forEach(t => t.stop());
-          return;
-        }
+      socket.addEventListener('open', () => {
+        if (session !== activeSession) return;
+        socket.send(JSON.stringify(buildActiveConfigMessage()));
+      });
 
-        const audioTrack = stream.getAudioTracks()[0];
-        if (!audioTrack) {
-          stream.getTracks().forEach(t => t.stop());
-          activeSession = null;
-          setListeningUI(false, 'No tab audio shared — click Listen to this tab and enable "Also share tab audio".', true);
-          return;
-        }
+      socket.addEventListener('message', ({ data }) => {
+        if (session !== activeSession) return;
+        let ev;
+        try { ev = JSON.parse(data); } catch { return; }
 
-        // Disable video frames immediately; only audio is needed
-        stream.getVideoTracks().forEach(t => { t.enabled = false; });
-        audioTrack.addEventListener('ended', () => {
-          if (session === activeSession) stopListening('Tab audio sharing ended.');
-        }, { once: true });
-
-        const ctx = new AudioContext({ sampleRate: 16000 });
-        await ctx.resume();
-        const blobUrl = URL.createObjectURL(new Blob([WORKLET_CODE], { type: 'application/javascript' }));
-        await ctx.audioWorklet.addModule(blobUrl);
-        URL.revokeObjectURL(blobUrl);
-
-        const source = ctx.createMediaStreamSource(new MediaStream([audioTrack]));
-        const worklet = new AudioWorkletNode(ctx, 'tab-pcm-capture');
-
-        session.cleanup = () => {
-          try { worklet.disconnect(); source.disconnect(); } catch {}
-          stream.getTracks().forEach(t => t.stop());
-          ctx.close().catch(() => {});
-        };
-
-        const preRoll = [];
-        let chunks = [];
-        let speaking = false;
-        let quietChunks = 0;
-        let busyTranscribing = false;
-
-        worklet.port.onmessage = ({ data }) => {
-          if (session !== activeSession) return;
-          let sum = 0;
-          for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
-          const rms = Math.sqrt(sum / data.length);
-
-          if (rms > 0.013) {
-            if (!speaking) {
-              speaking = true;
-              chunks = [...preRoll];
-              preRoll.length = 0;
-              showPartial('Hearing speech in tab…');
+        switch (ev.type) {
+          case 'ready':
+            session.ready = true;
+            setListeningUI(true, 'Listening directly to PC speaker audio — no tab sharing or browser banner.');
+            break;
+          case 'partial':
+            showPartial(ev.text ? `Hearing: ${ev.text}` : '');
+            break;
+          case 'question':
+            stopAutoPace();
+            showPartial('');
+            currentQuestion = ev.text || '';
+            currentReply = '';
+            prompterState = 'drafting';
+            activeLineIndex = 0;
+            renderPrompter({ preserveLine: false });
+            setListeningUI(true, 'Generating live reply…');
+            break;
+          case 'delta':
+            currentReply += ev.text || '';
+            renderPrompter({ preserveLine: true });
+            break;
+          case 'answer':
+            if (typeof ev.text === 'string' && ev.text) {
+              currentReply = ev.text;
             }
-            quietChunks = 0;
-            chunks.push(data);
-          } else if (speaking) {
-            chunks.push(data);
-            quietChunks += 1;
-            // ~640ms pause (5 chunks @ 2048/16kHz) or ~13s continuous speech segment
-            if (quietChunks >= 5 || chunks.length >= 102) {
-              const utterance = chunks;
-              chunks = [];
-              speaking = false;
-              quietChunks = 0;
+            prompterState = 'ready';
+            activeLineIndex = 0;
+            renderPrompter({ preserveLine: false });
+            startAutoPace();
+            setListeningUI(true, 'Listening directly to PC speaker audio — no tab sharing or browser banner.');
+            break;
+          case 'error':
+            showPartial('');
+            setListeningUI(true, ev.text || 'Local loopback error.', true);
+            break;
+        }
+      });
 
-              const totalSamples = utterance.reduce((n, a) => n + a.length, 0);
-              if (totalSamples >= 7200 && !busyTranscribing) {
-                busyTranscribing = true;
-                const merged = new Float32Array(totalSamples);
-                let offset = 0;
-                for (const part of utterance) {
-                  merged.set(part, offset);
-                  offset += part.length;
-                }
-                const wav = encodeWav16k(merged, ctx.sampleRate);
-                transcribeAndReplyFromAudio(wav, session)
-                  .catch(err => {
-                    if (session === activeSession) {
-                      showPartial('');
-                      setListeningUI(true, err.message || 'Could not reach API — check your API key.', true);
-                    }
-                  })
-                  .finally(() => {
-                    busyTranscribing = false;
-                    if (session === activeSession) {
-                      setListeningUI(true, `Listening to tab via ${providerLabel(provider)}…`);
-                    }
-                  });
-              } else if (!busyTranscribing) {
-                showPartial('');
-              }
-            }
-          } else {
-            preRoll.push(data);
-            if (preRoll.length > 3) preRoll.shift();
-          }
-        };
+      socket.addEventListener('close', () => {
+        if (session !== activeSession) return;
+        stopListening(session.ready
+          ? 'PC audio loopback stopped.'
+          : 'Could not connect to local PC loopback server.');
+      });
 
-        source.connect(worklet);
-        setListeningUI(true, `Listening to tab via ${providerLabel(provider)} — replies appear automatically.`);
-      } catch (err) {
-        activeSession = null;
-        const canceled = err?.name === 'NotAllowedError';
-        setListeningUI(
-          false,
-          canceled ? 'Tab selection canceled.' : (err?.message || 'Could not capture tab audio.'),
-          !canceled
-        );
-      }
+      socket.addEventListener('error', () => {
+        if (session !== activeSession) return;
+        stopListening('Lost connection to the local PC audio loopback server.');
+      });
+    }
+
+    function initTabletViewerMode() {
+      document.querySelector('.setup-bar').hidden = true;
+      document.getElementById('listen-btn').hidden = true;
+      document.getElementById('tablet-link-btn').hidden = true;
+      document.getElementById('hud-listen-toggle').hidden = true;
+      document.getElementById('brand-name').textContent = 'Teleprompter · Tablet View';
+      setListeningUI(false, 'Connected to PC — waiting for speech…');
+
+      const es = new EventSource('/viewer-events');
+      es.onmessage = ({ data }) => {
+        let snap;
+        try { snap = JSON.parse(data); } catch { return; }
+        const dot = document.getElementById('live-dot');
+        dot.dataset.active = String(Boolean(snap.listening));
+        const statusEl = document.getElementById('status-line');
+        statusEl.textContent = snap.listening
+          ? 'Live sync from PC — reading in real time.'
+          : 'Connected to PC — waiting for PC to start listening.';
+
+        const partialBar = document.getElementById('partial-bar');
+        const partialText = document.getElementById('partial-text');
+        const pText = snap.partial || '';
+        partialBar.hidden = !pText;
+        partialText.textContent = pText && !pText.startsWith('Hearing:') ? `Hearing: ${pText}` : pText;
+
+        const prevReply = currentReply;
+        currentQuestion = snap.question || '';
+        currentReply = snap.reply || '';
+        prompterState = snap.state || (currentReply ? 'ready' : 'idle');
+
+        if (prompterState === 'ready' && currentReply && currentReply !== prevReply) {
+          activeLineIndex = 0;
+          renderPrompter({ preserveLine: false });
+          startAutoPace();
+        } else {
+          renderPrompter({ preserveLine: true });
+        }
+      };
+      es.onerror = () => {
+        document.getElementById('live-dot').dataset.active = 'false';
+        document.getElementById('status-line').textContent = 'Reconnecting to PC on local Wi-Fi…';
+      };
     }
 
     async function runSampleDemoSession() {
@@ -1736,16 +1805,7 @@
           if (!(await wait(200))) return;
         }
 
-        if (apiKey) {
-          try {
-            await streamLlmReplyForQuestion(turn.question, session);
-          } catch {
-            await animateReplyOnStage(turn.question, turn.reply, session);
-          }
-        } else {
-          await animateReplyOnStage(turn.question, turn.reply, session);
-        }
-
+        await animateReplyOnStage(turn.question, turn.reply, session);
         if (session !== activeSession) return;
         if (!(await wait(4200))) return;
       }
@@ -1833,6 +1893,10 @@
         status.textContent = `${providerLabel(provider)} key ready`;
         status.dataset.saved = 'true';
         clearBtn.hidden = false;
+      } else if (serverStatus.defaultKeyConfigured) {
+        status.textContent = `${providerLabel(serverStatus.defaultProvider)} key ready (PC default)`;
+        status.dataset.saved = 'true';
+        clearBtn.hidden = true;
       } else {
         status.textContent = 'Stored on this device only';
         status.dataset.saved = 'false';
@@ -1866,6 +1930,7 @@
       document.getElementById('persona-select').addEventListener('change', e => {
         state.activePersonaId = e.target.value;
         persistState();
+        pushLiveConfig();
         showToast(`Persona: ${getActivePersona().name}`);
       });
 
@@ -1901,6 +1966,7 @@
           state.activePersonaId = created.id;
         }
         persistState();
+        pushLiveConfig();
         renderPersonaDropdown();
         renderPersonasModalList();
         loadPersonaIntoModalForm(getActivePersona());
@@ -1924,16 +1990,18 @@
       // API Key auto-save on input/paste
       document.getElementById('api-key-input').addEventListener('input', e => {
         persistApiKey(e.target.value);
+        pushLiveConfig();
       });
 
       document.getElementById('clear-key-btn').addEventListener('click', () => {
         document.getElementById('api-key-input').value = '';
         persistApiKey('');
+        pushLiveConfig();
         showToast('API key cleared');
       });
 
       // Primary CTA & Sample trigger
-      document.getElementById('listen-btn').addEventListener('click', startRealTabAudioSession);
+      document.getElementById('listen-btn').addEventListener('click', startPcLoopbackSession);
       document.getElementById('preview-demo-btn').addEventListener('click', runSampleDemoSession);
 
       // Focus Mode & HUD controls
@@ -1943,8 +2011,39 @@
       document.getElementById('hud-next-line').addEventListener('click', () => stepLine(1));
       document.getElementById('hud-listen-toggle').addEventListener('click', () => {
         if (activeSession) stopListening();
-        else startRealTabAudioSession();
+        else startPcLoopbackSession();
       });
+
+      // Tablet link copy button
+      document.getElementById('tablet-link-btn').addEventListener('click', async () => {
+        if (!serverStatus.viewerUrl) return;
+        try {
+          await navigator.clipboard.writeText(serverStatus.viewerUrl);
+          showToast(`Copied tablet link: ${serverStatus.viewerUrl}`);
+        } catch {
+          showToast(serverStatus.viewerUrl);
+        }
+      });
+
+      if (isViewerMode) {
+        initTabletViewerMode();
+      } else {
+        if (window.teleprompterDesktop?.getInfo) {
+          window.teleprompterDesktop.getInfo().then(info => {
+            if (info?.viewerUrl) setupTabletLinkButton(info.viewerUrl);
+          }).catch(() => {});
+        }
+
+        fetch('/api/status')
+          .then(r => r.ok ? r.json() : null)
+          .then(info => {
+            if (!info) return;
+            serverStatus = info;
+            if (info.viewerUrl) setupTabletLinkButton(info.viewerUrl);
+            updateApiKeyUI();
+          })
+          .catch(() => {});
+      }
 
       // Keyboard shortcuts (F / Esc Focus Mode, Left/Right optical lines)
       window.addEventListener('keydown', e => {

@@ -1,8 +1,0 @@
-node_modules
-dist
-electron
-build
-.github
-package.json
-package-lock.json
-README.md
