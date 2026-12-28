@@ -1,0 +1,54 @@
+{
+  "name": "chrome-audio-teleprompter",
+  "productName": "Chrome Audio Teleprompter",
+  "version": "1.0.0",
+  "description": "Minimalistic optical live audio-to-text teleprompter with Personas, Fonts & Knowledge Studio, and Windows WASAPI loopback.",
+  "main": "electron/main.js",
+  "author": "Javier",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "pack:win-local": "npx --yes @electron/packager . ChromeAudioTeleprompter --platform=win32 --arch=x64 --out=dist --overwrite --ignore=\"^/(dist|\\.git|\\.github|\\.vercel)\"",
+    "dist:win": "electron-builder --win nsis portable --x64"
+  },
+  "devDependencies": {
+    "electron": "^33.3.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.javier.chromeaudioteleprompter",
+    "productName": "Chrome Audio Teleprompter",
+    "electronVersion": "33.3.1",
+    "files": [
+      "index.html",
+      "fonts/**/*",
+      "electron/**/*",
+      "build/icon.png",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "artifactName": "Chrome-Audio-Teleprompter-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Chrome-Audio-Teleprompter-Portable-${version}.${ext}"
+    }
+  }
+}

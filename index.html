@@ -1,0 +1,4370 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#07070a">
+  <title>Chrome Audio Teleprompter</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Lora:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    @font-face {
+      font-family: "Atkinson Hyperlegible";
+      src: url("/fonts/atkinson-regular.woff2") format("woff2");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Atkinson Hyperlegible";
+      src: url("/fonts/atkinson-bold.woff2") format("woff2");
+      font-weight: 700;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    :root {
+      color-scheme: dark;
+      /* Pure dark cinematic canvas */
+      --bg-base: #07070a;
+      --bg-s1: #0f0f12;
+      --bg-s2: #16161a;
+      --bg-s3: #1c1c21;
+
+      /* Warm grayscale hierarchy (WCAG AAA calibrated on #07070a) */
+      --ink-1: #f5f5f4; /* 18.4:1 */
+      --ink-2: #d6d3d1; /* 13.5:1 */
+      --ink-3: #a8a29e; /* 8.0:1  */
+      --ink-4: #78716c; /* 4.5:1  */
+
+      /* Single exclusive accent: soft electric teal (10.83:1 AAA on #07070a) */
+      --accent: #2dd4bf;
+      --accent-ink: #041311;
+      --accent-soft: rgba(45, 212, 191, 0.10);
+      --accent-ring: rgba(45, 212, 191, 0.34);
+
+      /* Hairline 1px borders & layered cinematic shadows */
+      --line-1: rgba(245, 245, 244, 0.07);
+      --line-2: rgba(245, 245, 244, 0.12);
+      --line-3: rgba(245, 245, 244, 0.18);
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.55);
+      --shadow-md: 0 2px 4px rgba(0, 0, 0, 0.45), 0 14px 34px -10px rgba(0, 0, 0, 0.72);
+      --shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.55), 0 28px 68px -16px rgba(0, 0, 0, 0.88);
+
+      /* Motion strictly 160-220ms ease-out */
+      --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+      --t-fast: 160ms var(--ease-out);
+      --t-med: 200ms var(--ease-out);
+
+      /* Dynamic teleprompter variables */
+      --ui-font: "Geist", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      --mono-font: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      --tp-font: "Geist", "Inter", system-ui, sans-serif;
+      --tp-weight: 500;
+      --tp-size: 38px;
+      --tp-focus-size: 58px;
+      --tp-lh: 1.34;
+      --tp-tracking: -0.02em;
+      --tp-context-color: #f5f5f4;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--bg-base);
+      color: var(--ink-1);
+      font-family: var(--ui-font);
+      font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      text-rendering: optimizeLegibility;
+    }
+
+    button, input, select, textarea {
+      font: inherit;
+      color: inherit;
+    }
+
+    /* Universal WCAG visible focus ring using the single accent */
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    /* App Shell */
+    .app-shell {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 0 clamp(16px, 2.4vw, 36px) 36px;
+    }
+
+    /* Top Chrome Bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 0;
+      background: rgba(7, 7, 10, 0.88);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--line-1);
+      flex-wrap: wrap;
+    }
+
+    .brand-cluster {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .status-orb {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--ink-4);
+      flex-shrink: 0;
+      transition: background-color var(--t-fast), box-shadow var(--t-fast);
+    }
+
+    .status-orb[data-live="true"] {
+      background: var(--accent);
+      box-shadow: 0 0 0 4px var(--accent-soft);
+    }
+
+    .brand-title {
+      font-size: 0.96rem;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--ink-1);
+      margin: 0;
+      white-space: nowrap;
+    }
+
+    .brand-tag {
+      font-size: 0.73rem;
+      font-weight: 500;
+      color: var(--ink-3);
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--line-1);
+      background: var(--bg-s1);
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+    }
+
+    /* Primary Navigation Tabs */
+    .main-nav {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 12px;
+      background: var(--bg-s1);
+      border: 1px solid var(--line-1);
+    }
+
+    .nav-tab {
+      min-height: 44px;
+      min-width: 44px;
+      padding: 0 16px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--ink-3);
+      font-size: 0.88rem;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: color var(--t-fast), background-color var(--t-fast), border-color var(--t-fast), transform var(--t-fast);
+    }
+
+    .nav-tab:hover {
+      color: var(--ink-1);
+      background: rgba(245, 245, 244, 0.03);
+    }
+
+    .nav-tab:active {
+      transform: scale(0.97);
+    }
+
+    .nav-tab[aria-selected="true"] {
+      color: var(--accent);
+      background: var(--bg-s2);
+      border-color: var(--accent-ring);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .nav-count {
+      font-size: 0.74rem;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--bg-s3);
+      color: var(--ink-2);
+    }
+
+    .nav-tab[aria-selected="true"] .nav-count {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    /* Right Quick Actions */
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* Buttons (strictly >= 44x44 touch target, 0.97 active micro-scale, 160-200ms ease-out) */
+    .btn {
+      min-height: 44px;
+      min-width: 44px;
+      padding: 0 12px;
+      border-radius: 10px;
+      border: 1px solid var(--line-2);
+      background: var(--bg-s2);
+      color: var(--ink-1);
+      font-size: 0.84rem;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      white-space: nowrap;
+      box-shadow: var(--shadow-sm);
+      transition: background-color var(--t-fast), border-color var(--t-fast), color var(--t-fast), transform var(--t-fast);
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--bg-s3);
+      border-color: var(--line-3);
+    }
+
+    .btn:active:not(:disabled) {
+      transform: scale(0.97);
+    }
+
+    .btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 600;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: #45decb;
+      border-color: #45decb;
+    }
+
+    .btn-ghost {
+      background: transparent;
+      border-color: var(--line-1);
+      color: var(--ink-2);
+      box-shadow: none;
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--bg-s2);
+      border-color: var(--line-2);
+      color: var(--ink-1);
+    }
+
+    .btn[aria-pressed="true"] {
+      border-color: var(--accent-ring);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .btn-icon {
+      padding: 0 12px;
+    }
+
+    .kbd-hint {
+      font-family: var(--mono-font);
+      font-size: 0.72rem;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: rgba(245, 245, 244, 0.06);
+      border: 1px solid var(--line-1);
+      color: var(--ink-3);
+    }
+
+    .btn-primary .kbd-hint {
+      background: rgba(4, 19, 17, 0.16);
+      border-color: rgba(4, 19, 17, 0.22);
+      color: var(--accent-ink);
+    }
+
+    /* Quick Persona Switcher Pill */
+    .persona-pill-select {
+      min-height: 44px;
+      padding: 0 34px 0 14px;
+      border-radius: 10px;
+      border: 1px solid var(--line-2);
+      background-color: var(--bg-s1);
+      color: var(--ink-1);
+      font-size: 0.86rem;
+      font-weight: 500;
+      cursor: pointer;
+      appearance: none;
+      background-image: linear-gradient(45deg, transparent 50%, var(--ink-3) 50%), linear-gradient(135deg, var(--ink-3) 50%, transparent 50%);
+      background-position: calc(100% - 16px) 19px, calc(100% - 11px) 19px;
+      background-size: 5px 5px, 5px 5px;
+      background-repeat: no-repeat;
+      transition: border-color var(--t-fast), background-color var(--t-fast);
+    }
+
+    .persona-pill-select:hover {
+      border-color: var(--line-3);
+      background-color: var(--bg-s2);
+    }
+
+    /* Main Views */
+    .view-panel {
+      flex: 1;
+      padding-top: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    /* Live Stage Sub-toolbar (Audio controls + Teleprompter / Tab Audio sub-tabs) */
+    .stage-control-deck {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      border-radius: 14px;
+      background: var(--bg-s1);
+      border: 1px solid var(--line-1);
+      box-shadow: var(--shadow-sm);
+      flex-wrap: wrap;
+    }
+
+    .capture-cluster {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .stage-subtabs {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px;
+      border-radius: 10px;
+      background: var(--bg-base);
+      border: 1px solid var(--line-1);
+    }
+
+    .subtab-btn {
+      min-height: 44px;
+      min-width: 44px;
+      padding: 0 13px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ink-3);
+      font-size: 0.82rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: color var(--t-fast), background-color var(--t-fast), border-color var(--t-fast), transform var(--t-fast);
+    }
+
+    .subtab-btn:hover {
+      color: var(--ink-1);
+    }
+
+    .subtab-btn:active {
+      transform: scale(0.97);
+    }
+
+    .subtab-btn[aria-selected="true"] {
+      background: var(--bg-s2);
+      color: var(--accent);
+      border-color: var(--accent-ring);
+    }
+
+    .deck-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .status-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 4px;
+      font-size: 0.84rem;
+      color: var(--ink-3);
+      flex-wrap: wrap;
+    }
+
+    .status-text {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin: 0;
+    }
+
+    .status-text[data-active="true"] {
+      color: var(--accent);
+    }
+
+    /* Live Stage Split Grid */
+    .stage-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.65fr) minmax(330px, 0.95fr);
+      gap: 18px;
+      align-items: start;
+    }
+
+    .stage-grid[data-layout="teleprompter"] {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .stage-grid[data-layout="teleprompter"] .transcript-column {
+      display: none;
+    }
+
+    .stage-grid[data-layout="tab-audio"] {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .stage-grid[data-layout="tab-audio"] .prompter-column {
+      display: none;
+    }
+
+    @media (max-width: 1024px) {
+      .stage-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    /* Teleprompter Optical Stage Card */
+    .prompter-column {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .prompter-card {
+      position: relative;
+      border-radius: 18px;
+      background: var(--bg-s1);
+      border: 1px solid var(--line-1);
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+      transition: border-color var(--t-med);
+    }
+
+    .prompter-card[data-state="drafting"],
+    .prompter-card[data-state="ready"] {
+      border-color: var(--accent-ring);
+    }
+
+    .prompter-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--line-1);
+      background: rgba(22, 22, 26, 0.45);
+      flex-wrap: wrap;
+    }
+
+    .prompter-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .state-pill {
+      font-size: 0.76rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--bg-s2);
+      border: 1px solid var(--line-1);
+      color: var(--ink-3);
+    }
+
+    .prompter-card[data-state="drafting"] .state-pill,
+    .prompter-card[data-state="ready"] .state-pill {
+      color: var(--accent);
+      border-color: var(--accent-ring);
+      background: var(--accent-soft);
+    }
+
+    .line-counter {
+      font-family: var(--mono-font);
+      font-size: 0.78rem;
+      color: var(--ink-3);
+    }
+
+    .prompter-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .scale-readout {
+      min-width: 52px;
+      text-align: center;
+      font-family: var(--mono-font);
+      font-size: 0.8rem;
+      color: var(--ink-2);
+    }
+
+    /* Optical Reading Canvas */
+    .prompter-canvas {
+      padding: clamp(24px, 3.6vw, 44px) clamp(22px, 3.8vw, 48px);
+      min-height: 310px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 18px;
+      background: var(--bg-base);
+    }
+
+    .heard-caption {
+      margin: 0;
+      font-size: 0.96rem;
+      line-height: 1.45;
+      color: var(--ink-3);
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+
+    .heard-label {
+      font-size: 0.73rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-4);
+      flex-shrink: 0;
+    }
+
+    /* Optical Line Stack: each item is measured to 1 visual line; active line uses #2dd4bf */
+    .optical-lines {
+      display: flex;
+      flex-direction: column;
+      gap: 0.22em;
+      font-family: var(--tp-font);
+      font-weight: var(--tp-weight);
+      font-size: var(--tp-size);
+      line-height: var(--tp-lh);
+      letter-spacing: var(--tp-tracking);
+      width: 100%;
+    }
+
+    .tp-line {
+      margin: 0;
+      padding: 4px 0 4px 16px;
+      border-left: 2px solid transparent;
+      color: var(--tp-context-color);
+      opacity: 0.36;
+      cursor: pointer;
+      transition: color var(--t-fast), opacity var(--t-fast), border-color var(--t-fast), transform var(--t-fast);
+      overflow-wrap: anywhere;
+    }
+
+    .tp-line:hover {
+      opacity: 0.72;
+    }
+
+    .tp-line[data-current="true"] {
+      color: var(--accent);
+      opacity: 1;
+      border-left-color: var(--accent);
+    }
+
+    .tp-line[data-adjacent="true"] {
+      opacity: 0.62;
+    }
+
+    .tp-placeholder {
+      margin: 0;
+      font-family: var(--tp-font);
+      font-size: clamp(1.3rem, 2.2vw, 1.65rem);
+      font-weight: 400;
+      color: var(--ink-4);
+      line-height: 1.45;
+    }
+
+    .partial-bar {
+      margin: 0;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: var(--bg-s1);
+      border: 1px solid var(--line-1);
+      font-size: 0.92rem;
+      color: var(--ink-2);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .pulse-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .prompter-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 18px;
+      border-top: 1px solid var(--line-1);
+      background: var(--bg-s1);
+      flex-wrap: wrap;
+    }
+
+    /* Quiet, Dismissible Suggested Reply Cards */
+    .suggestions-tray {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .tray-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 4px;
+    }
+
+    .tray-title {
+      font-size: 0.78rem;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--ink-3);
+      margin: 0;
+    }
+
+    .suggestions-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 10px;
+    }
+
+    .suggestion-card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: var(--bg-s1);
+      border: 1px solid var(--line-1);
+      transition: border-color var(--t-fast), background-color var(--t-fast);
+    }
+
+    .suggestion-card:hover {
+      background: var(--bg-s2);
+      border-color: var(--line-2);
+    }
+
+    .suggestion-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .suggestion-tag {
+      font-size: 0.73rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--ink-3);
+    }
+
+    .suggestion-text {
+      margin: 0;
+      font-size: 0.9rem;
+      line-height: 1.5;
+      color: var(--ink-2);
+    }
+
+    .suggestion-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* Transcript & Manual Prompt Column */
+    .transcript-column {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      border-radius: 18px;
+      background: var(--bg-s1);
+      border: 1px solid var(--line-1);
+      padding: 16px;
+      box-shadow: var(--shadow-md);
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .panel-title {
+      margin: 0;
+      font-size: 0.92rem;
+      font-weight: 600;
+      color: var(--ink-1);
+      letter-spacing: -0.01em;
+    }
+
+    .manual-ask-form {
+      display: flex;
+      gap: 8px;
+    }
+
+    .input-field, .select-field, .textarea-field {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--line-2);
+      background: var(--bg-base);
+      color: var(--ink-1);
+      font-size: 0.9rem;
+      transition: border-color var(--t-fast), background-color var(--t-fast);
+    }
+
+    .input-field::placeholder, .textarea-field::placeholder {
+      color: var(--ink-4);
+    }
+
+    .input-field:hover, .select-field:hover, .textarea-field:hover {
+      border-color: var(--line-3);
+    }
+
+    .textarea-field {
+      min-height: 132px;
+      resize: vertical;
+      line-height: 1.55;
+    }
+
+    .transcript-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 520px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+
+    .turn-item {
+      padding: 13px 14px;
+      border-radius: 12px;
+      background: var(--bg-s2);
+      border: 1px solid var(--line-1);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color var(--t-fast), background-color var(--t-fast);
+    }
+
+    .turn-item:hover {
+      border-color: var(--line-2);
+    }
+
+    .turn-item[data-latest="true"] {
+      border-color: var(--accent-ring);
+    }
+
+    .turn-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.75rem;
+      color: var(--ink-3);
+    }
+
+    .turn-q {
+      margin: 0;
+      font-size: 0.86rem;
+      color: var(--ink-3);
+      line-height: 1.45;
+    }
+
+    .turn-a {
+      margin: 0;
+      font-size: 0.93rem;
+      color: var(--ink-1);
+      line-height: 1.5;
+    }
+
+    /* Viewer Share Drawer inside Tab Audio / Deck */
+    .viewer-box {
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: var(--bg-s2);
+      border: 1px solid var(--line-1);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .viewer-url-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1 1 320px;
+    }
+
+    /* ==========================================================================
+       FOCUS / LIVE MODE: Collapse entire UI -> Only 2-3 lines (48-72px) + Ghost HUD
+       ========================================================================== */
+    body.focus-mode {
+      overflow: hidden;
+    }
+
+    body.focus-mode .topbar,
+    body.focus-mode .stage-control-deck,
+    body.focus-mode .status-banner,
+    body.focus-mode .prompter-toolbar,
+    body.focus-mode .prompter-footer,
+    body.focus-mode .suggestions-tray,
+    body.focus-mode .transcript-column,
+    body.focus-mode #view-personas,
+    body.focus-mode #view-studio {
+      display: none !important;
+    }
+
+    body.focus-mode #view-stage {
+      display: flex !important;
+      padding: 0;
+      min-height: 100vh;
+      justify-content: center;
+    }
+
+    body.focus-mode .app-shell {
+      max-width: 100vw;
+      padding: 0;
+    }
+
+    body.focus-mode .stage-grid {
+      display: block !important;
+      width: 100%;
+    }
+
+    body.focus-mode .prompter-column {
+      display: flex !important;
+      min-height: 100vh;
+      justify-content: center;
+    }
+
+    body.focus-mode .prompter-card {
+      border: none;
+      border-radius: 0;
+      box-shadow: none;
+      background: var(--bg-base);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    body.focus-mode .prompter-canvas {
+      width: 100%;
+      max-width: min(92vw, 1240px);
+      margin: 0 auto;
+      padding: 32px clamp(20px, 5vw, 64px) 96px;
+      min-height: auto;
+    }
+
+    body.focus-mode .heard-caption {
+      font-size: 1.05rem;
+      color: var(--ink-4);
+      margin-bottom: 8px;
+    }
+
+    body.focus-mode .optical-lines {
+      font-size: var(--tp-focus-size);
+      line-height: var(--tp-lh);
+      gap: 0.24em;
+    }
+
+    body.focus-mode .tp-line {
+      padding-left: 22px;
+      border-left-width: 3px;
+    }
+
+    /* Nearly invisible floating control cluster in Focus Mode */
+    .focus-floating-hud {
+      display: none;
+    }
+
+    body.focus-mode .focus-floating-hud {
+      position: fixed;
+      bottom: 22px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 80;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 14px;
+      background: rgba(15, 15, 18, 0.82);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--line-2);
+      box-shadow: var(--shadow-lg);
+      opacity: 0.16;
+      transition: opacity var(--t-med);
+    }
+
+    body.focus-mode .focus-floating-hud:hover,
+    body.focus-mode .focus-floating-hud:focus-within {
+      opacity: 1;
+    }
+
+    /* ==========================================================================
+       PERSONAS VIEW
+       ========================================================================== */
+    .section-header-bar {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--line-1);
+    }
+
+    .section-heading {
+      margin: 0 0 4px;
+      font-size: 1.35rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .section-sub {
+      margin: 0;
+      font-size: 0.9rem;
+      color: var(--ink-3);
+    }
+
+    .reselect-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: var(--bg-s1);
+      border: 1px solid var(--line-1);
+      flex-wrap: wrap;
+    }
+
+    .reselect-label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--ink-3);
+      margin-right: 4px;
+    }
+
+    .personas-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.25fr) minmax(340px, 0.95fr);
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (max-width: 1024px) {
+      .personas-layout {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    .personas-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 14px;
+    }
+
+    .persona-card {
+      padding: 18px;
+      border-radius: 16px;
+      background: var(--bg-s1);
+      border: 1px solid var(--line-1);
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      transition: border-color var(--t-fast), background-color var(--t-fast);
+    }
+
+    .persona-card:hover {
+      border-color: var(--line-2);
+      background: var(--bg-s2);
+    }
+
+    .persona-card[data-active="true"] {
+      border-color: var(--accent-ring);
+    }
+
+    .persona-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .persona-name {
+      margin: 0;
+      font-size: 1.04rem;
+      font-weight: 600;
+      color: var(--ink-1);
+    }
+
+    .persona-desc {
+      margin: 4px 0 0;
+      font-size: 0.86rem;
+      color: var(--ink-3);
+      line-height: 1.45;
+    }
+
+    .active-badge {
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent-ring);
+      white-space: nowrap;
+    }
+
+    .persona-specs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .spec-chip {
+      font-size: 0.76rem;
+      padding: 4px 9px;
+      border-radius: 7px;
+      background: var(--bg-base);
+      border: 1px solid var(--line-1);
+      color: var(--ink-2);
+    }
+
+    .persona-kb-preview {
+      margin: 0;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: var(--bg-base);
+      border: 1px solid var(--line-1);
+      font-size: 0.82rem;
+      color: var(--ink-3);
+      line-height: 1.45;
+      max-height: 68px;
+      overflow: hidden;
+    }
+
+    .persona-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding-top: 4px;
+      border-top: 1px solid var(--line-1);
+    }
+
+    .editor-card, .studio-card {
+      padding: 20px;
+      border-radius: 16px;
+      background: var(--bg-s1);
+      border: 1px solid var(--line-1);
+      box-shadow: var(--shadow-md);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .field-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    @media (max-width: 640px) {
+      .field-grid-2 {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field-label {
+      font-size: 0.8rem;
+      font-weight: 500;
+      color: var(--ink-2);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .field-hint {
+      font-size: 0.76rem;
+      color: var(--ink-4);
+    }
+
+    .empty-state {
+      padding: 40px 24px;
+      border-radius: 16px;
+      border: 1px dashed var(--line-2);
+      background: var(--bg-s1);
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+
+    /* ==========================================================================
+       FONTS & KNOWLEDGE STUDIO VIEW
+       ========================================================================== */
+    .studio-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (max-width: 1024px) {
+      .studio-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    .studio-preview-box {
+      padding: 26px;
+      border-radius: 14px;
+      background: var(--bg-base);
+      border: 1px solid var(--line-2);
+      min-height: 190px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 8px;
+      overflow: hidden;
+    }
+
+    .font-swatch-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
+      gap: 8px;
+    }
+
+    .font-option-btn {
+      min-height: 48px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--line-1);
+      background: var(--bg-s2);
+      color: var(--ink-2);
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 2px;
+      transition: border-color var(--t-fast), background-color var(--t-fast), transform var(--t-fast);
+    }
+
+    .font-option-btn:hover {
+      border-color: var(--line-3);
+      color: var(--ink-1);
+    }
+
+    .font-option-btn:active {
+      transform: scale(0.97);
+    }
+
+    .font-option-btn[aria-pressed="true"] {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .font-option-meta {
+      font-family: var(--ui-font);
+      font-size: 0.71rem;
+      color: var(--ink-4);
+    }
+
+    /* Color Swatches (Warm grayscale + crisp optical tones) */
+    .color-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .color-swatch-btn {
+      min-width: 44px;
+      min-height: 44px;
+      padding: 0 12px;
+      border-radius: 10px;
+      border: 1px solid var(--line-2);
+      background: var(--bg-s2);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.8rem;
+      transition: border-color var(--t-fast), transform var(--t-fast);
+    }
+
+    .color-swatch-btn:active {
+      transform: scale(0.97);
+    }
+
+    .color-swatch-btn[aria-pressed="true"] {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .swatch-dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+
+    /* Global API Key List */
+    .key-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .key-row {
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--bg-s2);
+      border: 1px solid var(--line-1);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .key-row[data-default="true"] {
+      border-color: var(--accent-ring);
+    }
+
+    .key-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .key-title {
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--ink-1);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .key-sub {
+      font-family: var(--mono-font);
+      font-size: 0.77rem;
+      color: var(--ink-3);
+    }
+
+    /* Modal Dialog (Confirmations, Extract Menu, Shortcuts Help) */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(7, 7, 10, 0.78);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .modal-card {
+      width: 100%;
+      max-width: 480px;
+      padding: 24px;
+      border-radius: 18px;
+      background: var(--bg-s2);
+      border: 1px solid var(--line-2);
+      box-shadow: var(--shadow-lg);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .modal-title {
+      margin: 0;
+      font-size: 1.1rem;
+      font-weight: 600;
+    }
+
+    .modal-body {
+      margin: 0;
+      font-size: 0.9rem;
+      color: var(--ink-2);
+      line-height: 1.55;
+    }
+
+    .modal-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* Subtle Toast Notification */
+    .toast-region {
+      position: fixed;
+      bottom: 22px;
+      right: 22px;
+      z-index: 110;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .toast {
+      padding: 11px 16px;
+      border-radius: 11px;
+      background: var(--bg-s3);
+      border: 1px solid var(--accent-ring);
+      color: var(--ink-1);
+      font-size: 0.85rem;
+      box-shadow: var(--shadow-lg);
+      transition: opacity var(--t-fast), transform var(--t-fast);
+    }
+
+    /* Range slider styling */
+    input[type="range"] {
+      width: 100%;
+      min-height: 44px;
+      accent-color: var(--accent);
+      cursor: pointer;
+      background: transparent;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Chrome Navigation -->
+    <header class="topbar" id="app-topbar">
+      <div class="brand-cluster">
+        <span class="status-orb" id="global-live-orb" data-live="false" aria-hidden="true"></span>
+        <h1 class="brand-title" id="brand-heading">Chrome Audio Teleprompter</h1>
+        <span class="brand-tag" id="mode-badge">Local Studio</span>
+      </div>
+
+      <nav class="main-nav" id="primary-nav" role="tablist" aria-label="Workspace sections">
+        <button class="nav-tab" type="button" role="tab" id="tab-btn-stage" aria-selected="true" aria-controls="view-stage" data-nav="stage">
+          Live Stage
+        </button>
+        <button class="nav-tab" type="button" role="tab" id="tab-btn-personas" aria-selected="false" aria-controls="view-personas" data-nav="personas">
+          Personas <span class="nav-count" id="nav-personas-count">3</span>
+        </button>
+        <button class="nav-tab" type="button" role="tab" id="tab-btn-studio" aria-selected="false" aria-controls="view-studio" data-nav="studio">
+          Fonts &amp; Knowledge
+        </button>
+      </nav>
+
+      <div class="topbar-actions" id="topbar-actions">
+        <label class="sr-only" for="quick-persona-select" hidden>Active Persona</label>
+        <select id="quick-persona-select" class="persona-pill-select" aria-label="Switch active persona"></select>
+        <button class="btn btn-ghost" type="button" id="desktop-pin-btn" aria-pressed="false" title="Keep window pinned above video calls" hidden>
+          Pin Top
+        </button>
+        <button class="btn btn-ghost btn-icon" type="button" id="shortcuts-btn" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
+          <span class="kbd-hint">?</span>
+        </button>
+        <button class="btn" type="button" id="focus-toggle" aria-pressed="false" title="Enter distraction-free Focus Mode (F)">
+          Focus Mode <span class="kbd-hint">F</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ======================================================================
+         VIEW 1: LIVE STAGE (Default)
+         ====================================================================== -->
+    <main class="view-panel" id="view-stage" role="tabpanel" aria-labelledby="tab-btn-stage">
+      <!-- Audio Capture & View Layout Deck -->
+      <section class="stage-control-deck" id="audio-section" aria-label="Audio capture and stage layout">
+        <div class="capture-cluster" id="capture-controls">
+          <button class="btn btn-primary" type="button" id="start-loopback">
+            Listen to speaker loopback <span class="kbd-hint">Space</span>
+          </button>
+          <button class="btn" type="button" id="start-wasapi" title="Capture real Windows WASAPI speaker audio via Whisper STT" hidden>
+            Windows Audio
+          </button>
+          <button class="btn" type="button" id="start">
+            Choose Chrome tab
+          </button>
+          <button class="btn btn-ghost" type="button" id="start-mic" title="Use browser Web Speech recognition if supported">
+            Live Mic
+          </button>
+          <button class="btn btn-ghost" type="button" id="stop" disabled>
+            Stop
+          </button>
+        </div>
+
+        <!-- Preserve explicit Tab Audio / Teleprompter / Split view tabs -->
+        <div class="stage-subtabs" role="tablist" aria-label="Stage layout mode">
+          <button class="subtab-btn" type="button" role="tab" data-stage-layout="split" aria-selected="true">
+            Split
+          </button>
+          <button class="subtab-btn" type="button" role="tab" data-stage-layout="teleprompter" aria-selected="false">
+            Teleprompter
+          </button>
+          <button class="subtab-btn" type="button" role="tab" data-stage-layout="tab-audio" aria-selected="false">
+            Tab Audio
+          </button>
+        </div>
+
+        <div class="deck-right" id="tts-controls">
+          <button class="btn btn-ghost" type="button" id="tts-toggle" aria-pressed="false" title="Read replies aloud using browser speech synthesis">
+            Headphones: Off
+          </button>
+          <button class="btn btn-ghost btn-icon" type="button" id="tts-rate" aria-label="Change read-aloud speed">
+            1.0×
+          </button>
+          <button class="btn btn-ghost" type="button" id="tts-stop" disabled aria-label="Stop reading aloud">
+            Silence
+          </button>
+          <button class="btn btn-ghost" type="button" id="viewer-toggle-btn" aria-expanded="false" aria-controls="viewer-panel">
+            Viewer
+          </button>
+        </div>
+      </section>
+
+      <!-- Second-Screen Wi-Fi Viewer Drawer -->
+      <section class="viewer-box" id="viewer-panel" aria-labelledby="viewer-heading" hidden>
+        <div>
+          <strong id="viewer-heading" style="font-size:0.88rem;">View on another device</strong>
+          <p class="section-sub" id="viewer-status" style="font-size:0.82rem;margin-top:2px;">Open this read-only viewer link in a second window or monitor.</p>
+        </div>
+        <div class="viewer-url-row" id="viewer-link-controls">
+          <input id="viewer-link" class="input-field" type="url" readonly aria-label="Second-screen viewer link" spellcheck="false">
+          <button class="btn" type="button" id="copy-viewer-link">Copy link</button>
+        </div>
+      </section>
+
+      <!-- Live Status Line -->
+      <div class="status-banner">
+        <p class="status-text" id="status" role="status" data-active="false">Ready — press Space or Listen to speaker loopback to stream turns.</p>
+        <span id="active-engine-indicator" style="font-size:0.8rem;color:var(--ink-4);"></span>
+      </div>
+
+      <!-- Main Split Stage: Optical Teleprompter + Transcript -->
+      <div class="stage-grid" id="stage-grid" data-layout="split">
+        <!-- Left: Teleprompter + Quiet Suggested Replies -->
+        <div class="prompter-column">
+          <section class="prompter-card" id="teleprompter" data-state="idle" aria-label="Live teleprompter">
+            <div class="prompter-toolbar">
+              <div class="prompter-meta">
+                <span class="state-pill" id="teleprompter-state-pill">Ready</span>
+                <span class="line-counter" id="line-counter">Line 1 / 1</span>
+              </div>
+              <div class="prompter-controls" role="group" aria-label="Teleprompter reading and size controls">
+                <button class="btn btn-ghost btn-icon" type="button" id="line-prev" aria-label="Previous teleprompter line" title="Previous line (←)">←</button>
+                <button class="btn btn-ghost" type="button" id="autopace-toggle" aria-pressed="true" title="Automatically advance active reading line">Auto-Pace</button>
+                <button class="btn btn-ghost btn-icon" type="button" id="line-next" aria-label="Next teleprompter line" title="Next line (→)">→</button>
+                <button class="btn btn-ghost btn-icon" type="button" id="font-smaller" aria-label="Decrease text size" title="Smaller text (↓)">A−</button>
+                <span class="scale-readout" id="size-label" aria-live="polite">100%</span>
+                <button class="btn btn-ghost btn-icon" type="button" id="font-larger" aria-label="Increase text size" title="Larger text (↑)">A+</button>
+              </div>
+            </div>
+
+            <div class="prompter-canvas" id="prompter-canvas" aria-live="polite">
+              <p class="heard-caption" id="prompt-heard-wrap">
+                <span class="heard-label">Heard</span>
+                <span id="prompt-heard"></span>
+              </p>
+              <div class="optical-lines" id="optical-lines"></div>
+              <p class="tp-placeholder" id="prompt-reply-placeholder" hidden>Waiting for the next question…</p>
+              <p class="partial-bar" id="partial" hidden>
+                <span class="pulse-dot" aria-hidden="true"></span>
+                <span id="partial-text"></span>
+              </p>
+            </div>
+
+            <div class="prompter-footer">
+              <span style="font-size:0.8rem;color:var(--ink-3);" id="persona-stage-summary"></span>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <button class="btn btn-ghost" type="button" id="next-sim-turn-btn" title="Trigger next simulated turn immediately">Next Demo Turn</button>
+                <button class="btn btn-ghost" type="button" id="copy-active-reply-btn">Copy Reply</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Quiet, Dismissible Suggested Reply Cards -->
+          <section class="suggestions-tray" id="suggestions-tray" aria-label="Suggested replies">
+            <div class="tray-header">
+              <h2 class="tray-title">Suggested Replies — One-Click Insert</h2>
+              <button class="btn btn-ghost" type="button" id="regenerate-suggestions-btn" style="min-height:44px;font-size:0.78rem;">Refresh Options</button>
+            </div>
+            <div class="suggestions-grid" id="suggestions-grid"></div>
+          </section>
+        </div>
+
+        <!-- Right: Live Transcript & Direct Prompt Input -->
+        <aside class="transcript-column" aria-labelledby="transcript-heading">
+          <div class="panel-header">
+            <h2 class="panel-title" id="transcript-heading">Transcript &amp; Live Input</h2>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-ghost" type="button" id="export-transcript-btn" style="font-size:0.8rem;">Copy All</button>
+              <button class="btn btn-ghost" type="button" id="clear-transcript-btn" style="font-size:0.8rem;">Clear</button>
+            </div>
+          </div>
+
+          <form class="manual-ask-form" id="manual-ask-form">
+            <input id="manual-question-input" class="input-field" type="text" placeholder="Type or paste a heard question to draft reply…" aria-label="Ask or simulate a heard question">
+            <button class="btn btn-primary" type="submit">Draft</button>
+          </form>
+
+          <p class="section-sub" id="empty-transcript" hidden>Captured questions and teleprompter replies will appear here.</p>
+          <div class="transcript-list" id="conversation" role="region" aria-label="Conversation transcript" tabindex="0"></div>
+        </aside>
+      </div>
+    </main>
+
+    <!-- ======================================================================
+         VIEW 2: PERSONAS SYSTEM
+         ====================================================================== -->
+    <section class="view-panel" id="view-personas" role="tabpanel" aria-labelledby="tab-btn-personas" hidden>
+      <div class="section-header-bar">
+        <div>
+          <h2 class="section-heading">Personas</h2>
+          <p class="section-sub">Switch voice, optical typography, domain knowledge base, and linked LLM key in one click.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <div class="stage-subtabs" role="tablist" aria-label="Persona roster filter">
+            <button class="subtab-btn" type="button" role="tab" id="filter-active-personas" aria-selected="true">Active Roster</button>
+            <button class="subtab-btn" type="button" role="tab" id="filter-archived-personas" aria-selected="false">Archived</button>
+          </div>
+          <button class="btn btn-primary" type="button" id="new-persona-btn">+ New Persona</button>
+        </div>
+      </div>
+
+      <!-- Instant Previous Persona Reselect Bar -->
+      <div class="reselect-bar" id="persona-history-bar">
+        <span class="reselect-label">Recent Personas</span>
+        <div id="persona-history-chips" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+      </div>
+
+      <div class="personas-layout">
+        <div id="personas-list-wrap">
+          <div class="personas-cards" id="personas-cards"></div>
+        </div>
+
+        <!-- Persona Create / Edit Inspector -->
+        <aside class="editor-card" id="persona-editor-card" aria-labelledby="persona-editor-title">
+          <div class="panel-header">
+            <h3 class="panel-title" id="persona-editor-title">Edit Persona</h3>
+            <span class="brand-tag" id="persona-editor-badge">Editing</span>
+          </div>
+
+          <form id="persona-form" style="display:flex;flex-direction:column;gap:12px;">
+            <input type="hidden" id="pf-id">
+            <div class="field-group">
+              <label class="field-label" for="pf-name">Persona Name</label>
+              <input class="input-field" id="pf-name" type="text" required maxlength="64" placeholder="e.g. Executive Keynote">
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="pf-desc">Short Description</label>
+              <input class="input-field" id="pf-desc" type="text" maxlength="140" placeholder="Calm, high-precision technical briefings">
+            </div>
+
+            <div class="field-grid-2">
+              <div class="field-group">
+                <label class="field-label" for="pf-font">Preferred Font Family</label>
+                <select class="select-field" id="pf-font"></select>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="pf-color">Context Text Tone</label>
+                <select class="select-field" id="pf-color">
+                  <option value="#f5f5f4">Warm Alabaster (AAA 18.4:1)</option>
+                  <option value="#ffffff">Pure Optical White (AAA 20.5:1)</option>
+                  <option value="#e7e5e4">Soft Stone Ivory (AAA 15.8:1)</option>
+                  <option value="#d6d3d1">Calm Silver Slate (AAA 13.5:1)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field-grid-2">
+              <div class="field-group">
+                <label class="field-label" for="pf-base-size"><span>Stage Size</span><span class="field-hint"><span id="pf-base-size-val">38</span> px</span></label>
+                <input id="pf-base-size" type="range" min="26" max="54" step="1" value="38">
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="pf-focus-size"><span>Focus Size</span><span class="field-hint"><span id="pf-focus-size-val">58</span> px</span></label>
+                <input id="pf-focus-size" type="range" min="48" max="72" step="1" value="58">
+              </div>
+            </div>
+
+            <div class="field-grid-2">
+              <div class="field-group">
+                <label class="field-label" for="pf-lh"><span>Line Height</span><span class="field-hint" id="pf-lh-val">1.34</span></label>
+                <input id="pf-lh" type="range" min="1.20" max="1.60" step="0.02" value="1.34">
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="pf-key"><span>Linked API Key</span></label>
+                <select class="select-field" id="pf-key"></select>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="pf-kb">
+                <span>Knowledge Base</span>
+                <span class="field-hint" id="pf-kb-count">0 chars</span>
+              </label>
+              <textarea class="textarea-field" id="pf-kb" placeholder="Key facts, architecture numbers, customer stories, metrics, and non-negotiable talking points…"></textarea>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="pf-prompt">System / Style Prompt (Optional)</label>
+              <textarea class="textarea-field" id="pf-prompt" style="min-height:86px;" placeholder="Speak in first-person, active voice, max 2 crisp sentences under 36 words."></textarea>
+            </div>
+
+            <div style="display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;padding-top:4px;">
+              <button class="btn btn-primary" type="submit">Save &amp; Set Active</button>
+              <button class="btn" type="button" id="pf-save-only-btn">Save Changes</button>
+            </div>
+          </form>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         VIEW 3: FONTS & KNOWLEDGE STUDIO + GLOBAL API KEY MANAGER
+         ====================================================================== -->
+    <section class="view-panel" id="view-studio" role="tabpanel" aria-labelledby="tab-btn-studio" hidden>
+      <div class="section-header-bar">
+        <div>
+          <h2 class="section-heading">Fonts &amp; Knowledge Studio</h2>
+          <p class="section-sub">Calibrate optical teleprompter typography, author domain knowledge, and manage browser-only LLM API keys.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn" type="button" id="studio-apply-active-btn">Apply Fonts to Active Persona</button>
+          <button class="btn btn-primary" type="button" id="studio-extract-persona-btn">Extract to Persona…</button>
+        </div>
+      </div>
+
+      <div class="studio-grid">
+        <!-- Left Column: Live Optical Font Studio -->
+        <div class="studio-card">
+          <div class="panel-header">
+            <h3 class="panel-title">Optical Typography Studio</h3>
+            <button class="btn btn-ghost" type="button" id="studio-preview-focus-toggle" aria-pressed="false" style="font-size:0.8rem;">
+              Preview 48–72px Focus Scale
+            </button>
+          </div>
+
+          <div class="studio-preview-box" id="studio-live-preview" aria-label="Live typography preview">
+            <p id="studio-preview-line-1" style="margin:0;color:var(--accent);border-left:3px solid var(--accent);padding-left:16px;">
+              We stream 16 kHz frames straight into local transcription.
+            </p>
+            <p id="studio-preview-line-2" style="margin:0;opacity:0.62;padding-left:19px;">
+              First-sentence speech begins in 360 milliseconds while replies stream.
+            </p>
+          </div>
+
+          <div class="field-group">
+            <span class="field-label">Font Family (Curated Web &amp; System Fonts)</span>
+            <div class="font-swatch-grid" id="studio-font-grid"></div>
+          </div>
+
+          <div class="field-grid-2">
+            <div class="field-group">
+              <label class="field-label" for="st-size"><span>Stage Font Size</span><span class="field-hint"><span id="st-size-val">38</span> px</span></label>
+              <input id="st-size" type="range" min="26" max="54" step="1" value="38">
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="st-focus-size"><span>Focus Mode Size</span><span class="field-hint"><span id="st-focus-size-val">58</span> px</span></label>
+              <input id="st-focus-size" type="range" min="48" max="72" step="1" value="58">
+            </div>
+          </div>
+
+          <div class="field-grid-2">
+            <div class="field-group">
+              <label class="field-label" for="st-weight"><span>Font Weight</span><span class="field-hint" id="st-weight-val">500</span></label>
+              <input id="st-weight" type="range" min="400" max="700" step="100" value="500">
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="st-lh"><span>Line Height</span><span class="field-hint" id="st-lh-val">1.34</span></label>
+              <input id="st-lh" type="range" min="1.20" max="1.60" step="0.02" value="1.34">
+            </div>
+          </div>
+
+          <div class="field-group">
+            <span class="field-label">Context Line Tone (Active line is always Electric Teal #2dd4bf)</span>
+            <div class="color-row" id="studio-color-row"></div>
+          </div>
+        </div>
+
+        <!-- Right Column: Knowledge Base Studio + Global API Key Vault -->
+        <div style="display:flex;flex-direction:column;gap:20px;">
+          <!-- Knowledge Base Editor -->
+          <div class="studio-card">
+            <div class="panel-header">
+              <h3 class="panel-title">Knowledge Base Scratchpad &amp; Importer</h3>
+              <span class="field-hint" id="studio-kb-stats">0 chars · 0 words</span>
+            </div>
+
+            <textarea class="textarea-field" id="studio-kb-textarea" style="min-height:190px;" placeholder="Paste briefing notes, product specs, pricing tables, or talking points here. Sync directly to your active persona or extract into a dedicated persona…"></textarea>
+
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn" type="button" id="studio-paste-btn">Import Clipboard</button>
+                <label class="btn" for="studio-file-input" style="cursor:pointer;">
+                  Import File
+                </label>
+                <input id="studio-file-input" type="file" accept=".txt,.md,.json,.csv" hidden>
+                <button class="btn btn-ghost" type="button" id="studio-clear-kb-btn">Clear</button>
+              </div>
+              <button class="btn btn-primary" type="button" id="studio-kb-to-persona-btn">Extract to Persona</button>
+            </div>
+          </div>
+
+          <!-- Global API Key Manager -->
+          <div class="studio-card">
+            <div class="panel-header">
+              <div>
+                <h3 class="panel-title">Global API Key Manager</h3>
+                <p class="section-sub" style="font-size:0.8rem;margin-top:2px;">Stored strictly in browser localStorage. Keys never leave your device except direct LLM calls.</p>
+              </div>
+              <button class="btn btn-ghost" type="button" id="wipe-all-keys-btn" style="font-size:0.78rem;">Erase All Keys</button>
+            </div>
+
+            <form id="api-key-form" style="display:flex;flex-direction:column;gap:10px;">
+              <div class="field-grid-2">
+                <div class="field-group">
+                  <label class="field-label" for="ak-name">Key Label</label>
+                  <input class="input-field" id="ak-name" type="text" required maxlength="48" placeholder="e.g. Work Groq / OpenAI">
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="ak-provider">Provider</label>
+                  <select class="select-field" id="ak-provider">
+                    <option value="openai">OpenAI (gpt-4o-mini)</option>
+                    <option value="groq">Groq (llama-3.3-70b-versatile)</option>
+                    <option value="anthropic">Anthropic (claude-3-5-haiku-latest)</option>
+                    <option value="custom">OpenAI-Compatible / OpenRouter</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="field-grid-2" id="ak-custom-row" hidden>
+                <div class="field-group">
+                  <label class="field-label" for="ak-baseurl">Base URL</label>
+                  <input class="input-field" id="ak-baseurl" type="url" placeholder="https://openrouter.ai/api/v1">
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="ak-model">Model ID</label>
+                  <input class="input-field" id="ak-model" type="text" placeholder="meta-llama/llama-3.3-70b-instruct">
+                </div>
+              </div>
+
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <input class="input-field" id="ak-secret" type="password" required autocomplete="off" spellcheck="false" placeholder="Paste sk-... or gsk_... API key" style="flex:1 1 220px;" aria-label="API key secret">
+                <button class="btn btn-ghost" type="button" id="ak-toggle-vis" aria-label="Show or hide pasted key">Show</button>
+                <button class="btn btn-primary" type="submit">Save Key</button>
+              </div>
+            </form>
+
+            <div class="key-list" id="api-key-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Nearly Invisible Floating Control Cluster for Focus / Live Mode -->
+  <div class="focus-floating-hud" id="focus-hud" role="toolbar" aria-label="Focus mode controls">
+    <button class="btn btn-ghost btn-icon" type="button" id="hud-play-pause" aria-label="Play or pause stream">Play</button>
+    <button class="btn btn-ghost btn-icon" type="button" id="hud-prev-line" aria-label="Previous line">←</button>
+    <span class="line-counter" id="hud-line-counter" style="padding:0 6px;">1/1</span>
+    <button class="btn btn-ghost btn-icon" type="button" id="hud-next-line" aria-label="Next line">→</button>
+    <button class="btn btn-ghost btn-icon" type="button" id="hud-font-smaller" aria-label="Decrease Focus text size">A−</button>
+    <button class="btn btn-ghost btn-icon" type="button" id="hud-font-larger" aria-label="Increase Focus text size">A+</button>
+    <button class="btn btn-ghost" type="button" id="hud-exit-focus" aria-label="Exit Focus Mode">Exit <span class="kbd-hint">Esc</span></button>
+  </div>
+
+  <!-- Reusable Accessible Modal (Confirm Delete, Extract Options, Keyboard Shortcuts) -->
+  <div class="modal-backdrop" id="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <h3 class="modal-title" id="modal-title">Confirm</h3>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-actions" id="modal-actions"></div>
+    </div>
+  </div>
+
+  <!-- Quiet Toast Feedback -->
+  <div class="toast-region" id="toast-region" aria-live="polite"></div>
+
+  <script>
+    'use strict';
+
+    /* ========================================================================
+       CURATED HIGH-LEGIBILITY FONT CATALOG & DEMO CONVERSATION CORPUS
+       ======================================================================== */
+    const FONT_CATALOG = [
+      { id: 'geist', label: 'Geist', meta: 'Optical UI Sans', stack: '"Geist", "Inter", system-ui, sans-serif' },
+      { id: 'inter', label: 'Inter', meta: 'Neo-Grotesque', stack: '"Inter", system-ui, sans-serif' },
+      { id: 'atkinson', label: 'Atkinson Hyperlegible', meta: 'Maximum Disambiguation', stack: '"Atkinson Hyperlegible", "Inter", sans-serif' },
+      { id: 'jakarta', label: 'Plus Jakarta Sans', meta: 'Geometric Clarity', stack: '"Plus Jakarta Sans", "Inter", sans-serif' },
+      { id: 'plex', label: 'IBM Plex Sans', meta: 'Broadcast Technical', stack: '"IBM Plex Sans", system-ui, sans-serif' },
+      { id: 'lora', label: 'Lora', meta: 'Editorial Serif', stack: '"Lora", Georgia, serif' },
+      { id: 'jetbrains', label: 'JetBrains Mono', meta: 'Precision Monospace', stack: '"JetBrains Mono", monospace' },
+      { id: 'system', label: 'System Native', meta: 'Zero-Latency OS', stack: '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif' }
+    ];
+
+    const COLOR_TONES = [
+      { value: '#f5f5f4', label: 'Alabaster' },
+      { value: '#ffffff', label: 'Pure White' },
+      { value: '#e7e5e4', label: 'Warm Ivory' },
+      { value: '#d6d3d1', label: 'Calm Slate' }
+    ];
+
+    const TTS_RATES = ['1.0', '1.15', '1.25', '1.4'];
+
+    const DEFAULT_PERSONAS = [
+      {
+        id: 'p-systems-arch',
+        name: 'Principal Systems Architect',
+        description: 'Crisp, metric-anchored technical explanations with zero filler.',
+        fontId: 'geist',
+        baseFontSize: 38,
+        focusFontSize: 58,
+        fontWeight: 500,
+        lineHeight: 1.34,
+        textColor: '#f5f5f4',
+        knowledgeBase: 'Pipeline streams 16 kHz mono PCM from Chrome tabs into local Vosk speech recognition. Cached IPv4 DNS + sentence-level streaming cut spoken Edge TTS latency from 5,702 ms down to 360 ms. Second-screen viewer syncs read-only snapshots over LAN or BroadcastChannel.',
+        systemPrompt: 'Answer in first person with calm technical authority. Keep under 38 words across two short sentences. Lead with the concrete mechanism and metric.',
+        linkedApiKeyId: 'default',
+        archived: false,
+        updatedAt: 1735380000000
+      },
+      {
+        id: 'p-exec-keynote',
+        name: 'Executive Keynote',
+        description: 'Measured cadence, short punchy breath lines built for large-room stage delivery.',
+        fontId: 'inter',
+        baseFontSize: 42,
+        focusFontSize: 64,
+        fontWeight: 600,
+        lineHeight: 1.30,
+        textColor: '#ffffff',
+        knowledgeBase: 'Core thesis: speed and reliability are product trust. Zero forced cloud accounts, 100% local persistence, WCAG AAA contrast above 10.8:1, and instant Focus Mode collapse.',
+        systemPrompt: 'Speak in short declarative sentences suited for a keynote stage. Emphasize clarity, user ownership, and zero visual distraction.',
+        linkedApiKeyId: 'default',
+        archived: false,
+        updatedAt: 1735379000000
+      },
+      {
+        id: 'p-product-lead',
+        name: 'Product Discovery Lead',
+        description: 'Warm, structured customer discovery answers linking pain points to outcomes.',
+        fontId: 'atkinson',
+        baseFontSize: 36,
+        focusFontSize: 54,
+        fontWeight: 400,
+        lineHeight: 1.38,
+        textColor: '#e7e5e4',
+        knowledgeBase: 'Users switch between technical calls, executive briefings, and customer interviews. Personas let them swap font legibility, domain notes, and style prompts in a single keystroke without re-pasting context.',
+        systemPrompt: 'Acknowledge the core question directly, connect it to user workflow reality, and keep phrasing conversational and natural aloud.',
+        linkedApiKeyId: 'default',
+        archived: false,
+        updatedAt: 1735378000000
+      }
+    ];
+
+    const DEMO_TURNS = [
+      {
+        question: 'Can you walk me through how the real-time audio pipeline keeps latency low?',
+        reply: 'We stream 16 kHz PCM frames straight from the browser tab into local transcription, detect turn pauses immediately, and begin speaking sentence one while sentence two is still generating.',
+        alternatives: [
+          { tag: 'Metric Lead', text: 'End-to-end spoken latency sits around 360 milliseconds because we pre-warm IPv4 DNS and stream the very first completed sentence instead of waiting for the full completion.' },
+          { tag: 'Architecture', text: 'Audio never detours through a heavy cloud relay — PCM frames flow directly from the capture worklet into turn detection, keeping the critical path fast and deterministic.' }
+        ]
+      },
+      {
+        question: 'What happens when I enter Focus mode during a live high-stakes presentation?',
+        reply: 'Every panel, tab bar, and distraction collapses away, leaving only two to three high-contrast optical lines at display scale with the active reading line anchored in soft electric teal.',
+        alternatives: [
+          { tag: 'Optical Pacing', text: 'We measure exact line widths against the stage viewport so Focus mode never wraps into a wall of text — you only ever read a clean three-line window.' },
+          { tag: 'Controls', text: 'A nearly invisible floating cluster rests at the bottom edge for quick font scaling or pausing, and pressing Escape brings the full workspace back immediately.' }
+        ]
+      },
+      {
+        question: 'How do Personas and the Knowledge Studio stay private without an account?',
+        reply: 'Every persona, typography profile, knowledge base note, and API key lives strictly in your browser local storage — nothing is uploaded to an external database.',
+        alternatives: [
+          { tag: 'Graceful Fallback', text: 'If you link a Groq, OpenAI, or Anthropic key, replies synthesize directly from your browser; if no key is present, the app degrades cleanly to local knowledge synthesis.' },
+          { tag: 'Workflow', text: 'You can extract any scratchpad knowledge or font calibration into a dedicated persona in one click and flip back to prior personas instantly.' }
+        ]
+      },
+      {
+        question: 'If we need to adjust the assistant prompt or switch domains mid-call, do we lose our transcript?',
+        reply: 'No — switching personas updates your optical font settings, knowledge context, and style prompt instantaneously while preserving the active audio stream and full turn history.',
+        alternatives: [
+          { tag: 'Hot Swap', text: 'Pressing bracket keys or picking from the top bar swaps personas in under a frame, so your next answer immediately draws from the new knowledge base.' },
+          { tag: 'Second Screen', text: 'Any connected second-screen viewer window automatically receives the updated teleprompter snapshot in real time.' }
+        ]
+      }
+    ];
+
+    /* ========================================================================
+       LOCAL STORAGE PERSISTENCE (BACKWARD-COMPATIBLE WITH V1 KEYS)
+       ======================================================================== */
+    const STORAGE_KEY = 'catp_state_v2';
+    const KEYS_STORAGE_KEY = 'catp_api_keys_v2';
+
+    function safeReadJSON(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+
+    function safeWriteJSON(key, value) {
+      try {
+        localStorage.setItem(key, JSON.stringify(value));
+      } catch {}
+    }
+
+    function readLegacy(key, fallback = null) {
+      try {
+        const val = localStorage.getItem(key);
+        return val !== null ? val : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+
+    function writeLegacy(key, value) {
+      try {
+        localStorage.setItem(key, String(value));
+      } catch {}
+    }
+
+    function loadInitialState() {
+      const saved = safeReadJSON(STORAGE_KEY, null);
+      const legacyScale = Number(readLegacy('teleprompter-scale', '1'));
+      const legacyFocus = readLegacy('teleprompter-focus', '0') === '1';
+      const legacyTts = readLegacy('teleprompter-tts', '0') === '1';
+      const legacyRate = readLegacy('teleprompter-tts-rate', '1.0');
+
+      const personas = Array.isArray(saved?.personas) ? saved.personas : structuredClone(DEFAULT_PERSONAS);
+      const firstActive = personas.find(p => !p.archived)?.id || personas[0]?.id || '';
+      const activePersonaId = personas.some(p => p.id === saved?.activePersonaId) ? saved.activePersonaId : firstActive;
+
+      return {
+        nav: 'stage',
+        stageLayout: saved?.stageLayout || 'split',
+        scale: Number.isFinite(saved?.scale) ? saved.scale : (Number.isFinite(legacyScale) && legacyScale >= 0.8 && legacyScale <= 1.8 ? legacyScale : 1),
+        focusMode: typeof saved?.focusMode === 'boolean' ? saved.focusMode : legacyFocus,
+        ttsEnabled: typeof saved?.ttsEnabled === 'boolean' ? saved.ttsEnabled : legacyTts,
+        ttsRate: TTS_RATES.includes(saved?.ttsRate) ? saved.ttsRate : (TTS_RATES.includes(legacyRate) ? legacyRate : '1.0'),
+        autoPace: typeof saved?.autoPace === 'boolean' ? saved.autoPace : true,
+        personas,
+        activePersonaId,
+        personaHistory: Array.isArray(saved?.personaHistory) ? saved.personaHistory : ['p-systems-arch', 'p-exec-keynote', 'p-product-lead'],
+        personaFilter: 'active',
+        editingPersonaId: activePersonaId,
+        studio: saved?.studio || {
+          fontId: 'geist',
+          baseFontSize: 38,
+          focusFontSize: 58,
+          fontWeight: 500,
+          lineHeight: 1.34,
+          textColor: '#f5f5f4',
+          previewFocus: false,
+          knowledgeDraft: DEFAULT_PERSONAS[0].knowledgeBase
+        },
+        turns: Array.isArray(saved?.turns) && saved.turns.length > 0 ? saved.turns : [
+          {
+            id: 'turn-seed-1',
+            question: DEMO_TURNS[0].question,
+            answer: DEMO_TURNS[0].reply,
+            complete: true,
+            ts: 'Ready'
+          }
+        ]
+      };
+    }
+
+    let state = loadInitialState();
+    let apiKeys = safeReadJSON(KEYS_STORAGE_KEY, []);
+
+    function persistState() {
+      safeWriteJSON(STORAGE_KEY, {
+        stageLayout: state.stageLayout,
+        scale: state.scale,
+        focusMode: state.focusMode,
+        ttsEnabled: state.ttsEnabled,
+        ttsRate: state.ttsRate,
+        autoPace: state.autoPace,
+        personas: state.personas,
+        activePersonaId: state.activePersonaId,
+        personaHistory: state.personaHistory.slice(0, 8),
+        studio: state.studio,
+        turns: state.turns.slice(-50)
+      });
+      writeLegacy('teleprompter-scale', state.scale);
+      writeLegacy('teleprompter-focus', state.focusMode ? '1' : '0');
+      writeLegacy('teleprompter-tts', state.ttsEnabled ? '1' : '0');
+      writeLegacy('teleprompter-tts-rate', state.ttsRate);
+    }
+
+    function persistKeys() {
+      safeWriteJSON(KEYS_STORAGE_KEY, apiKeys);
+    }
+
+    /* ========================================================================
+       RUNTIME TELEPROMPTER & OPTICAL LINE MEASUREMENT ENGINE
+       ======================================================================== */
+    const urlParams = new URLSearchParams(location.search);
+    const viewerMode = urlParams.get('mode') === 'viewer';
+    const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('chrome-audio-teleprompter-demo') : null;
+
+    const measureCanvas = document.createElement('canvas');
+    const measureCtx = measureCanvas.getContext('2d');
+
+    let activeSession = null;
+    let demoTurnIndex = 1;
+    let currentPartial = '';
+    let prompterState = 'ready'; // 'idle' | 'drafting' | 'ready'
+    let currentQuestion = state.turns[state.turns.length - 1]?.question || '';
+    let currentReply = state.turns[state.turns.length - 1]?.answer || '';
+    let measuredLines = [];
+    let activeLineIndex = 0;
+    let autoPaceTimer = null;
+    let currentSuggestions = DEMO_TURNS[0].alternatives.map((item, idx) => ({ id: `sug-init-${idx}`, ...item }));
+
+    function getFontObj(fontId) {
+      return FONT_CATALOG.find(f => f.id === fontId) || FONT_CATALOG[0];
+    }
+
+    function getActivePersona() {
+      return state.personas.find(p => p.id === state.activePersonaId) || state.personas.find(p => !p.archived) || state.personas[0] || null;
+    }
+
+    function getEffectiveFontSizes() {
+      const p = getActivePersona();
+      const rawStage = (p ? p.baseFontSize : state.studio.baseFontSize) * state.scale;
+      const rawFocus = (p ? p.focusFontSize : state.studio.focusFontSize) * state.scale;
+      return {
+        stagePx: Math.round(Math.min(64, Math.max(22, rawStage))),
+        // Strictly clamp Focus Mode typography inside 48-72 px optical band
+        focusPx: Math.round(Math.min(72, Math.max(48, rawFocus)))
+      };
+    }
+
+    function applyTypographyVariables() {
+      const p = getActivePersona();
+      const fontObj = getFontObj(p ? p.fontId : state.studio.fontId);
+      const weight = p ? (p.fontWeight || 500) : state.studio.fontWeight;
+      const lh = p ? (p.lineHeight || 1.34) : state.studio.lineHeight;
+      const color = p ? (p.textColor || '#f5f5f4') : state.studio.textColor;
+      const { stagePx, focusPx } = getEffectiveFontSizes();
+
+      const rootStyle = document.documentElement.style;
+      rootStyle.setProperty('--tp-font', fontObj.stack);
+      rootStyle.setProperty('--tp-weight', String(weight));
+      rootStyle.setProperty('--tp-size', `${stagePx}px`);
+      rootStyle.setProperty('--tp-focus-size', `${focusPx}px`);
+      rootStyle.setProperty('--tp-lh', String(lh));
+      rootStyle.setProperty('--tp-context-color', color);
+
+      const pct = Math.round(state.scale * 100);
+      const sizeLabel = document.getElementById('size-label');
+      if (sizeLabel) {
+        sizeLabel.textContent = state.focusMode ? `${focusPx}px` : `${pct}%`;
+      }
+      document.getElementById('font-smaller').disabled = state.scale <= 0.8;
+      document.getElementById('font-larger').disabled = state.scale >= 1.5;
+      document.getElementById('hud-font-smaller').disabled = state.scale <= 0.8;
+      document.getElementById('hud-font-larger').disabled = state.scale >= 1.5;
+
+      const summary = document.getElementById('persona-stage-summary');
+      if (summary) {
+        summary.textContent = p
+          ? `Persona: ${p.name} · ${fontObj.label} · ${state.focusMode ? focusPx : stagePx}px`
+          : `Studio Default · ${fontObj.label} · ${state.focusMode ? focusPx : stagePx}px`;
+      }
+    }
+
+    /**
+     * Measures exact word widths against the stage inner width so EVERY entry in
+     * measuredLines fits on a single physical line. In Focus Mode we display a
+     * sliding window of at most 2-3 lines (2 lines at >=64px, 3 lines at 48-63px),
+     * guaranteeing mathematically that never more than 2-3 lines appear on screen.
+     */
+    function computeOpticalLines(text) {
+      const cleaned = (text || '').replace(/\s+/g, ' ').trim();
+      if (!cleaned) return [];
+
+      const p = getActivePersona();
+      const fontObj = getFontObj(p ? p.fontId : state.studio.fontId);
+      const weight = p ? (p.fontWeight || 500) : state.studio.fontWeight;
+      const { stagePx, focusPx } = getEffectiveFontSizes();
+      const px = state.focusMode ? focusPx : stagePx;
+
+      const canvasEl = document.getElementById('prompter-canvas');
+      const rectWidth = canvasEl?.clientWidth || Math.min(window.innerWidth * 0.86, 980);
+      // Leave generous safety margin for padding + left accent rule + letter-spacing variance
+      const horizontalPad = state.focusMode ? 168 : 132;
+      const maxLinePx = Math.max(220, (rectWidth - horizontalPad) * 0.90);
+
+      measureCtx.font = `${weight} ${px}px ${fontObj.stack}`;
+
+      const words = cleaned.split(' ');
+      const lines = [];
+      let current = '';
+
+      for (const word of words) {
+        const candidate = current ? `${current} ${word}` : word;
+        if (current && measureCtx.measureText(candidate).width > maxLinePx) {
+          lines.push(current);
+          current = word;
+        } else {
+          current = candidate;
+        }
+      }
+      if (current) lines.push(current);
+      return lines;
+    }
+
+    function renderPrompterStage({ preserveLine = true } = {}) {
+      applyTypographyVariables();
+
+      const card = document.getElementById('teleprompter');
+      const statePill = document.getElementById('teleprompter-state-pill');
+      const heardWrap = document.getElementById('prompt-heard-wrap');
+      const heardSpan = document.getElementById('prompt-heard');
+      const linesContainer = document.getElementById('optical-lines');
+      const placeholder = document.getElementById('prompt-reply-placeholder');
+      const counter = document.getElementById('line-counter');
+      const hudCounter = document.getElementById('hud-line-counter');
+
+      card.dataset.state = prompterState;
+      statePill.textContent = prompterState === 'drafting' ? 'Drafting' : (prompterState === 'ready' ? 'Live Prompt' : 'Idle');
+
+      if (currentQuestion) {
+        heardWrap.hidden = false;
+        heardSpan.textContent = currentQuestion;
+      } else {
+        heardWrap.hidden = true;
+        heardSpan.textContent = '';
+      }
+
+      measuredLines = computeOpticalLines(currentReply);
+      if (!preserveLine) {
+        activeLineIndex = 0;
+      } else if (prompterState === 'drafting') {
+        // Keep focus anchored on line 0 when short, or track smoothly
+        activeLineIndex = Math.min(activeLineIndex, Math.max(0, measuredLines.length - 1));
+      } else {
+        activeLineIndex = Math.max(0, Math.min(activeLineIndex, Math.max(0, measuredLines.length - 1)));
+      }
+
+      linesContainer.replaceChildren();
+
+      if (measuredLines.length === 0) {
+        linesContainer.hidden = true;
+        placeholder.hidden = false;
+        placeholder.textContent = prompterState === 'drafting' ? 'Drafting optical prompt…' : 'Waiting for the next question…';
+        counter.textContent = 'Line 0 / 0';
+        hudCounter.textContent = '0/0';
+      } else {
+        linesContainer.hidden = false;
+        placeholder.hidden = true;
+
+        const { focusPx } = getEffectiveFontSizes();
+        // Focus mode strictly enforces 2-3 visible lines max; normal stage shows 4-line optical aperture
+        const windowSize = state.focusMode ? (focusPx >= 64 ? 2 : 3) : 4;
+        let start = Math.max(0, activeLineIndex - 1);
+        if (start + windowSize > measuredLines.length) {
+          start = Math.max(0, measuredLines.length - windowSize);
+        }
+        const end = Math.min(measuredLines.length, start + windowSize);
+
+        for (let idx = start; idx < end; idx++) {
+          const p = document.createElement('p');
+          p.className = 'tp-line';
+          p.textContent = measuredLines[idx];
+          if (idx === activeLineIndex) {
+            p.dataset.current = 'true';
+          } else if (Math.abs(idx - activeLineIndex) === 1) {
+            p.dataset.adjacent = 'true';
+          }
+          p.addEventListener('click', () => {
+            activeLineIndex = idx;
+            renderPrompterStage({ preserveLine: true });
+          });
+          linesContainer.appendChild(p);
+        }
+
+        const total = measuredLines.length;
+        counter.textContent = `Line ${activeLineIndex + 1} / ${total}`;
+        hudCounter.textContent = `${activeLineIndex + 1}/${total}`;
+      }
+
+      document.getElementById('line-prev').disabled = activeLineIndex <= 0;
+      document.getElementById('line-next').disabled = activeLineIndex >= measuredLines.length - 1;
+      document.getElementById('hud-prev-line').disabled = activeLineIndex <= 0;
+      document.getElementById('hud-next-line').disabled = activeLineIndex >= measuredLines.length - 1;
+    }
+
+    function stopAutoPace() {
+      if (autoPaceTimer) {
+        clearInterval(autoPaceTimer);
+        autoPaceTimer = null;
+      }
+    }
+
+    function scheduleAutoPace() {
+      stopAutoPace();
+      if (!state.autoPace || measuredLines.length <= 1 || prompterState !== 'ready') return;
+      autoPaceTimer = setInterval(() => {
+        if (activeLineIndex < measuredLines.length - 1) {
+          activeLineIndex += 1;
+          renderPrompterStage({ preserveLine: true });
+        } else {
+          stopAutoPace();
+        }
+      }, 2700);
+    }
+
+    function stepLine(delta) {
+      if (measuredLines.length === 0) return;
+      stopAutoPace();
+      activeLineIndex = Math.max(0, Math.min(measuredLines.length - 1, activeLineIndex + delta));
+      renderPrompterStage({ preserveLine: true });
+    }
+
+    /* ========================================================================
+       QUIET DISMISSIBLE SUGGESTED REPLY CARDS
+       ======================================================================== */
+    function renderSuggestions() {
+      const tray = document.getElementById('suggestions-tray');
+      const grid = document.getElementById('suggestions-grid');
+      grid.replaceChildren();
+
+      if (!currentSuggestions || currentSuggestions.length === 0 || viewerMode) {
+        tray.hidden = true;
+        return;
+      }
+      tray.hidden = false;
+
+      for (const item of currentSuggestions) {
+        const card = document.createElement('article');
+        card.className = 'suggestion-card';
+
+        const top = document.createElement('div');
+        top.className = 'suggestion-top';
+        const tag = document.createElement('span');
+        tag.className = 'suggestion-tag';
+        tag.textContent = item.tag || 'Suggested Option';
+
+        const dismissBtn = document.createElement('button');
+        dismissBtn.type = 'button';
+        dismissBtn.className = 'btn btn-ghost btn-icon';
+        dismissBtn.setAttribute('aria-label', 'Dismiss suggested reply');
+        dismissBtn.title = 'Dismiss';
+        dismissBtn.textContent = '×';
+        dismissBtn.addEventListener('click', () => {
+          currentSuggestions = currentSuggestions.filter(s => s.id !== item.id);
+          renderSuggestions();
+        });
+        top.append(tag, dismissBtn);
+
+        const body = document.createElement('p');
+        body.className = 'suggestion-text';
+        body.textContent = item.text;
+
+        const actions = document.createElement('div');
+        actions.className = 'suggestion-actions';
+        const insertBtn = document.createElement('button');
+        insertBtn.type = 'button';
+        insertBtn.className = 'btn';
+        insertBtn.textContent = 'Insert to Teleprompter';
+        insertBtn.addEventListener('click', () => {
+          currentReply = item.text;
+          prompterState = 'ready';
+          activeLineIndex = 0;
+          if (state.turns.length > 0) {
+            state.turns[state.turns.length - 1].answer = item.text;
+            state.turns[state.turns.length - 1].complete = true;
+            persistState();
+            renderTranscript();
+          }
+          renderPrompterStage({ preserveLine: false });
+          scheduleAutoPace();
+          broadcastSnapshot();
+          speakReply(item.text);
+          showToast('Inserted reply onto live teleprompter');
+        });
+        actions.appendChild(insertBtn);
+
+        card.append(top, body, actions);
+        grid.appendChild(card);
+      }
+    }
+
+    function buildLocalSuggestions(question) {
+      const p = getActivePersona();
+      const kb = (p?.knowledgeBase || state.studio.knowledgeDraft || '').trim();
+      const sentences = kb
+        .split(/(?<=[.!?])\s+/)
+        .map(s => s.trim())
+        .filter(s => s.length > 20);
+
+      const qWords = (question || '').toLowerCase().split(/\W+/).filter(w => w.length > 3);
+      let bestKbSentence = sentences[0] || '';
+      let bestScore = -1;
+      for (const s of sentences) {
+        const lower = s.toLowerCase();
+        const score = qWords.reduce((acc, w) => acc + (lower.includes(w) ? 1 : 0), 0);
+        if (score > bestScore) {
+          bestScore = score;
+          bestKbSentence = s;
+        }
+      }
+
+      const list = [];
+      if (bestKbSentence) {
+        list.push({
+          id: `sug-kb-${Date.now()}-1`,
+          tag: p ? `${p.name} Knowledge` : 'Studio Knowledge',
+          text: bestKbSentence
+        });
+      }
+      list.push({
+        id: `sug-concise-${Date.now()}-2`,
+        tag: 'Concise Executive',
+        text: `Directly addressing that: we keep the entire pipeline local-first and deterministic so latency stays imperceptible and readability never drops under load.`
+      });
+      return list;
+    }
+
+    /* ========================================================================
+       LLM INTEGRATION (DIRECT BROWSER FETCH + GRACEFUL DEGRADATION)
+       ======================================================================== */
+    function resolveActiveApiKey() {
+      const p = getActivePersona();
+      if (p && p.linkedApiKeyId && p.linkedApiKeyId !== 'default' && p.linkedApiKeyId !== 'none') {
+        const linked = apiKeys.find(k => k.id === p.linkedApiKeyId);
+        if (linked) return linked;
+      }
+      if (p && p.linkedApiKeyId === 'none') return null;
+      return apiKeys.find(k => k.isDefault) || apiKeys[0] || null;
+    }
+
+    function updateEngineIndicator() {
+      const el = document.getElementById('active-engine-indicator');
+      if (!el) return;
+      const key = resolveActiveApiKey();
+      const p = getActivePersona();
+      if (key) {
+        el.textContent = `LLM: ${key.name} (${key.provider}) · Persona: ${p ? p.name : 'Studio'}`;
+      } else {
+        el.textContent = `Local Simulation & Knowledge Synthesis (No API key required)`;
+      }
+    }
+
+    async function generateReplyWithOptionalLLM(question, fallbackReply) {
+      const keyObj = resolveActiveApiKey();
+      if (!keyObj || !keyObj.secret) {
+        return { reply: fallbackReply || synthesizeFromKnowledge(question), fromLLM: false };
+      }
+
+      const p = getActivePersona();
+      const sysParts = [
+        p?.systemPrompt || 'You are a live teleprompter speaking coach. Write natural spoken replies in first-person, 1-2 crisp sentences under 40 words, with no markdown or stage directions.',
+        p?.knowledgeBase ? `Context & Knowledge Base:\n${p.knowledgeBase}` : ''
+      ].filter(Boolean).join('\n\n');
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 9000);
+
+      try {
+        if (keyObj.provider === 'anthropic') {
+          const res = await fetch('https://api.anthropic.com/v1/messages', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-api-key': keyObj.secret,
+              'anthropic-version': '2023-06-01',
+              'anthropic-dangerous-direct-browser-access': 'true'
+            },
+            body: JSON.stringify({
+              model: keyObj.model || 'claude-3-5-haiku-latest',
+              max_tokens: 140,
+              system: sysParts,
+              messages: [{ role: 'user', content: question }]
+            }),
+            signal: controller.signal
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          const text = data?.content?.[0]?.text?.trim();
+          if (text) return { reply: text, fromLLM: true };
+        } else {
+          const endpoint = keyObj.provider === 'groq'
+            ? 'https://api.groq.com/openai/v1/chat/completions'
+            : keyObj.provider === 'custom' && keyObj.baseUrl
+              ? `${keyObj.baseUrl.replace(/\/+$/, '')}/chat/completions`
+              : 'https://api.openai.com/v1/chat/completions';
+          const model = keyObj.model || (keyObj.provider === 'groq' ? 'llama-3.3-70b-versatile' : 'gpt-4o-mini');
+
+          const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${keyObj.secret}`
+            },
+            body: JSON.stringify({
+              model,
+              max_tokens: 140,
+              temperature: 0.4,
+              messages: [
+                { role: 'system', content: sysParts },
+                { role: 'user', content: question }
+              ]
+            }),
+            signal: controller.signal
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          const text = data?.choices?.[0]?.message?.content?.trim();
+          if (text) return { reply: text, fromLLM: true };
+        }
+      } catch {
+        // Graceful degradation: never break the live teleprompter during a call
+      } finally {
+        clearTimeout(timeout);
+      }
+
+      return { reply: fallbackReply || synthesizeFromKnowledge(question), fromLLM: false };
+    }
+
+    function synthesizeFromKnowledge(question) {
+      const candidates = buildLocalSuggestions(question);
+      return candidates[0]?.text || DEMO_TURNS[0].reply;
+    }
+
+    /* ========================================================================
+       TRANSCRIPT RENDERING & TURN EXECUTION
+       ======================================================================== */
+    function renderTranscript() {
+      const list = document.getElementById('conversation');
+      const empty = document.getElementById('empty-transcript');
+      list.replaceChildren();
+
+      if (state.turns.length === 0) {
+        empty.hidden = false;
+        return;
+      }
+      empty.hidden = true;
+
+      state.turns.forEach((turn, index) => {
+        const isLatest = index === state.turns.length - 1;
+        const item = document.createElement('article');
+        item.className = 'turn-item';
+        if (isLatest) item.dataset.latest = 'true';
+
+        const meta = document.createElement('div');
+        meta.className = 'turn-meta';
+        const turnLabel = document.createElement('span');
+        turnLabel.textContent = `Turn ${index + 1} · ${turn.ts || 'Live'}`;
+
+        const loadBtn = document.createElement('button');
+        loadBtn.type = 'button';
+        loadBtn.className = 'btn btn-ghost';
+        loadBtn.style.minHeight = '44px';
+        loadBtn.style.padding = '0 10px';
+        loadBtn.style.fontSize = '0.76rem';
+        loadBtn.textContent = 'Send to Stage';
+        loadBtn.addEventListener('click', () => {
+          currentQuestion = turn.question;
+          currentReply = turn.answer;
+          prompterState = 'ready';
+          activeLineIndex = 0;
+          renderPrompterStage({ preserveLine: false });
+          broadcastSnapshot();
+        });
+        meta.append(turnLabel, loadBtn);
+
+        const q = document.createElement('p');
+        q.className = 'turn-q';
+        q.textContent = `Heard: ${turn.question}`;
+
+        const a = document.createElement('p');
+        a.className = 'turn-a';
+        a.textContent = turn.answer || 'Drafting…';
+
+        item.append(meta, q, a);
+        list.appendChild(item);
+      });
+
+      list.scrollTop = list.scrollHeight;
+    }
+
+    /* ========================================================================
+       TTS (HEADPHONES READBACK) & STATUS HELPERS
+       ======================================================================== */
+    function renderTtsControls() {
+      const toggle = document.getElementById('tts-toggle');
+      const rateBtn = document.getElementById('tts-rate');
+      if (toggle) {
+        toggle.setAttribute('aria-pressed', String(state.ttsEnabled));
+        toggle.textContent = state.ttsEnabled ? 'Headphones: On' : 'Headphones: Off';
+      }
+      if (rateBtn) {
+        rateBtn.textContent = `${state.ttsRate}×`;
+      }
+    }
+
+    function stopSpeech() {
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      const stopBtn = document.getElementById('tts-stop');
+      if (stopBtn) stopBtn.disabled = true;
+    }
+
+    function speakReply(text) {
+      if (!state.ttsEnabled || !('speechSynthesis' in window) || !text) return;
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.rate = Number(state.ttsRate) || 1.0;
+      const stopBtn = document.getElementById('tts-stop');
+      utterance.onstart = () => { if (stopBtn) stopBtn.disabled = false; };
+      utterance.onend = () => { if (stopBtn) stopBtn.disabled = true; };
+      utterance.onerror = () => { if (stopBtn) stopBtn.disabled = true; };
+      window.speechSynthesis.speak(utterance);
+    }
+
+    function showStatus(message, active = false) {
+      const label = document.getElementById('status');
+      const orb = document.getElementById('global-live-orb');
+      const hudPlay = document.getElementById('hud-play-pause');
+      if (label) {
+        label.textContent = message;
+        label.dataset.active = String(active);
+      }
+      if (orb) orb.dataset.live = String(active);
+      if (hudPlay) hudPlay.textContent = activeSession ? 'Pause' : 'Play';
+    }
+
+    function showPartial(text) {
+      currentPartial = text || '';
+      const bar = document.getElementById('partial');
+      const span = document.getElementById('partial-text');
+      bar.hidden = !text;
+      span.textContent = text ? `Hearing: ${text}` : '';
+      broadcastSnapshot();
+    }
+
+    function broadcastSnapshot() {
+      if (viewerMode) return;
+      const payload = {
+        type: 'snapshot',
+        listening: Boolean(activeSession),
+        partial: currentPartial,
+        turns: state.turns.slice(-50),
+        persona: getActivePersona()
+      };
+      if (channel) channel.postMessage(payload);
+      if (window.teleprompterDesktop?.pushSnapshot) {
+        try { window.teleprompterDesktop.pushSnapshot(payload); } catch {}
+      }
+    }
+
+    /* ========================================================================
+       SIMULATED STREAM, LIVE MIC RECOGNITION & SINGLE-TURN EXECUTION
+       ======================================================================== */
+    function sleep(ms, session) {
+      return new Promise(resolve => {
+        const id = setTimeout(() => resolve(session === activeSession), ms);
+        session.timers.add(id);
+      });
+    }
+
+    function setCaptureButtonsState(running) {
+      document.getElementById('start-loopback').disabled = running;
+      document.getElementById('start-wasapi').disabled = running;
+      document.getElementById('start').disabled = running;
+      document.getElementById('start-mic').disabled = running;
+      document.getElementById('stop').disabled = !running;
+      document.getElementById('hud-play-pause').textContent = running ? 'Pause' : 'Play';
+    }
+
+    function stopActiveSession(message = 'Paused listening. Press Space to resume.') {
+      if (!activeSession) return;
+      const session = activeSession;
+      activeSession = null;
+      for (const id of session.timers) clearTimeout(id);
+      session.timers.clear();
+      if (session.recognition) {
+        try { session.recognition.stop(); } catch {}
+      }
+      if (session.cleanupAudio) {
+        try { session.cleanupAudio(); } catch {}
+      }
+      stopSpeech();
+      showPartial('');
+      setCaptureButtonsState(false);
+      showStatus(message, false);
+      broadcastSnapshot();
+    }
+
+    async function streamQuestionAndReply(questionText, fallbackReply, altCards, sessionRef = null) {
+      stopAutoPace();
+      showPartial('');
+      showStatus('Drafting optical teleprompter reply…', true);
+
+      const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const turnRecord = {
+        id: `turn-${Date.now()}`,
+        question: questionText,
+        answer: '',
+        complete: false,
+        ts: nowStr
+      };
+      state.turns.push(turnRecord);
+      if (state.turns.length > 50) state.turns.shift();
+
+      currentQuestion = questionText;
+      currentReply = '';
+      prompterState = 'drafting';
+      activeLineIndex = 0;
+      renderPrompterStage({ preserveLine: false });
+      renderTranscript();
+      broadcastSnapshot();
+
+      const { reply, fromLLM } = await generateReplyWithOptionalLLM(questionText, fallbackReply);
+      if (sessionRef && sessionRef !== activeSession) return;
+
+      const words = reply.split(' ');
+      let built = '';
+      for (let i = 0; i < words.length; i++) {
+        if (sessionRef && sessionRef !== activeSession) return;
+        built += (i === 0 ? '' : ' ') + words[i];
+        currentReply = built;
+        turnRecord.answer = built;
+        renderPrompterStage({ preserveLine: true });
+        broadcastSnapshot();
+        await new Promise(r => setTimeout(r, 34));
+      }
+
+      turnRecord.complete = true;
+      prompterState = 'ready';
+      activeLineIndex = 0;
+      persistState();
+      renderPrompterStage({ preserveLine: false });
+      renderTranscript();
+
+      currentSuggestions = Array.isArray(altCards) && altCards.length > 0
+        ? altCards.map((c, idx) => ({ id: `sug-${Date.now()}-${idx}`, ...c }))
+        : buildLocalSuggestions(questionText);
+      if (fromLLM) {
+        currentSuggestions = [
+          ...buildLocalSuggestions(questionText).slice(0, 2)
+        ];
+      }
+      renderSuggestions();
+      scheduleAutoPace();
+      broadcastSnapshot();
+      speakReply(reply);
+    }
+
+    async function runSimulatedStream(mode) {
+      if (viewerMode || activeSession) return;
+      const session = { mode, timers: new Set() };
+      activeSession = session;
+      setCaptureButtonsState(true);
+
+      const label = mode === 'loopback'
+        ? 'Listening to speaker loopback (simulated stream active).'
+        : 'Listening to Chrome tab audio (simulated stream active).';
+      showStatus(label, true);
+      broadcastSnapshot();
+
+      while (session === activeSession) {
+        const sample = DEMO_TURNS[demoTurnIndex % DEMO_TURNS.length];
+        demoTurnIndex += 1;
+
+        const words = sample.question.split(' ');
+        for (let i = 0; i < words.length; i += 2) {
+          showPartial(words.slice(0, i + 2).join(' '));
+          if (!(await sleep(210, session))) return;
+        }
+
+        await streamQuestionAndReply(sample.question, sample.reply, sample.alternatives, session);
+        if (session !== activeSession) return;
+        showStatus(label, true);
+
+        if (!(await sleep(4400, session))) return;
+      }
+    }
+
+    function encodeWav16k(samples, sampleRate = 16000) {
+      const buffer = new ArrayBuffer(44 + samples.length * 2);
+      const view = new DataView(buffer);
+      const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+      writeStr(0, 'RIFF');
+      view.setUint32(4, 36 + samples.length * 2, true);
+      writeStr(8, 'WAVE');
+      writeStr(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, 'data');
+      view.setUint32(40, samples.length * 2, true);
+      for (let i = 0; i < samples.length; i++) {
+        const clamped = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(44 + i * 2, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+      }
+      return new Blob([buffer], { type: 'audio/wav' });
+    }
+
+    async function transcribeWavWithWhisperKey(wavBlob) {
+      const sttKey = apiKeys.find(k => (k.provider === 'groq' || k.provider === 'openai') && k.secret);
+      if (!sttKey) return null;
+      const endpoint = sttKey.provider === 'groq'
+        ? 'https://api.groq.com/openai/v1/audio/transcriptions'
+        : 'https://api.openai.com/v1/audio/transcriptions';
+      const model = sttKey.provider === 'groq' ? 'whisper-large-v3-turbo' : 'whisper-1';
+      const form = new FormData();
+      form.append('file', wavBlob, 'utterance.wav');
+      form.append('model', model);
+      form.append('language', 'en');
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${sttKey.secret}` },
+        body: form
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return (data?.text || '').trim();
+    }
+
+    async function startWindowsWasapiSession() {
+      if (activeSession) return;
+      const sttKey = apiKeys.find(k => (k.provider === 'groq' || k.provider === 'openai') && k.secret);
+      if (!sttKey) {
+        showToast('Add a Groq or OpenAI key in Fonts & Knowledge for live Windows Whisper transcription');
+        switchNav('studio');
+        document.getElementById('ak-name').focus();
+        return;
+      }
+
+      const session = { mode: 'wasapi', timers: new Set() };
+      activeSession = session;
+      setCaptureButtonsState(true);
+      showStatus('Starting Windows WASAPI speaker loopback…', true);
+
+      try {
+        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+        if (session !== activeSession) {
+          stream.getTracks().forEach(t => t.stop());
+          return;
+        }
+        stream.getVideoTracks().forEach(t => { t.enabled = false; });
+        const audioTrack = stream.getAudioTracks()[0];
+        if (!audioTrack) {
+          stream.getTracks().forEach(t => t.stop());
+          stopActiveSession('No system loopback audio track returned on this OS.');
+          return;
+        }
+
+        const ctx = new AudioContext({ sampleRate: 16000 });
+        const source = ctx.createMediaStreamSource(new MediaStream([audioTrack]));
+        const proc = ctx.createScriptProcessor(4096, 1, 1);
+        let chunks = [];
+        let speaking = false;
+        let silenceFrames = 0;
+
+        session.cleanupAudio = () => {
+          try { proc.disconnect(); source.disconnect(); } catch {}
+          stream.getTracks().forEach(t => t.stop());
+          ctx.close().catch(() => {});
+        };
+
+        proc.onaudioprocess = ev => {
+          if (session !== activeSession) return;
+          const input = ev.inputBuffer.getChannelData(0);
+          let sum = 0;
+          for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+          const rms = Math.sqrt(sum / input.length);
+
+          if (rms > 0.014) {
+            if (!speaking) {
+              speaking = true;
+              showPartial('Capturing Windows speaker audio…');
+            }
+            silenceFrames = 0;
+            chunks.push(new Float32Array(input));
+          } else if (speaking) {
+            chunks.push(new Float32Array(input));
+            silenceFrames += 1;
+            if (silenceFrames >= 4 || chunks.length >= 90) {
+              const captured = chunks;
+              chunks = [];
+              speaking = false;
+              silenceFrames = 0;
+              const totalLen = captured.reduce((n, a) => n + a.length, 0);
+              if (totalLen > 6000) {
+                const merged = new Float32Array(totalLen);
+                let off = 0;
+                for (const c of captured) { merged.set(c, off); off += c.length; }
+                const wav = encodeWav16k(merged, ctx.sampleRate);
+                showPartial('Transcribing utterance…');
+                transcribeWavWithWhisperKey(wav).then(text => {
+                  if (session !== activeSession) return;
+                  if (text && text.length > 2) {
+                    streamQuestionAndReply(text, null, null, session).then(() => {
+                      if (session === activeSession) showStatus('Listening to Windows WASAPI speaker loopback…', true);
+                    });
+                  } else {
+                    showPartial('');
+                  }
+                }).catch(() => { if (session === activeSession) showPartial(''); });
+              } else {
+                showPartial('');
+              }
+            }
+          }
+        };
+
+        source.connect(proc);
+        proc.connect(ctx.destination);
+        showStatus('Listening to Windows WASAPI speaker loopback…', true);
+      } catch {
+        stopActiveSession('Could not start Windows speaker loopback capture.');
+      }
+    }
+
+    function startBrowserMicSession() {
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        showToast('Web Speech API unavailable in this browser — running simulated stream instead');
+        runSimulatedStream('loopback');
+        return;
+      }
+      if (activeSession) return;
+      const recognition = new SpeechRec();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = 'en-US';
+
+      const session = { mode: 'mic', timers: new Set(), recognition };
+      activeSession = session;
+      setCaptureButtonsState(true);
+      showStatus('Listening to live browser microphone…', true);
+
+      recognition.onresult = event => {
+        if (session !== activeSession) return;
+        let interim = '';
+        let finalText = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const transcript = event.results[i][0].transcript;
+          if (event.results[i].isFinal) finalText += transcript;
+          else interim += transcript;
+        }
+        if (interim) showPartial(interim.trim());
+        if (finalText.trim()) {
+          streamQuestionAndReply(finalText.trim(), null, null, session).then(() => {
+            if (session === activeSession) showStatus('Listening to live browser microphone…', true);
+          });
+        }
+      };
+
+      recognition.onerror = () => {
+        if (session === activeSession) {
+          stopActiveSession('Microphone permission declined or unavailable — use speaker loopback demo or manual input.');
+        }
+      };
+
+      recognition.onend = () => {
+        if (session === activeSession) {
+          try { recognition.start(); } catch {}
+        }
+      };
+
+      try {
+        recognition.start();
+      } catch {
+        stopActiveSession('Could not start microphone capture.');
+      }
+    }
+
+    /* ========================================================================
+       NAVIGATION, FOCUS MODE & SCALE CONTROLS
+       ======================================================================== */
+    function switchNav(target) {
+      if (viewerMode) return;
+      state.nav = target;
+      window.scrollTo({ top: 0 });
+      document.querySelectorAll('.nav-tab').forEach(btn => {
+        btn.setAttribute('aria-selected', String(btn.dataset.nav === target));
+      });
+      document.getElementById('view-stage').hidden = target !== 'stage';
+      document.getElementById('view-personas').hidden = target !== 'personas';
+      document.getElementById('view-studio').hidden = target !== 'studio';
+
+      if (target === 'stage') {
+        requestAnimationFrame(() => renderPrompterStage({ preserveLine: true }));
+      } else if (target === 'personas') {
+        renderPersonasView();
+      } else if (target === 'studio') {
+        renderStudioView();
+      }
+    }
+
+    function setStageLayout(layout) {
+      state.stageLayout = layout;
+      document.getElementById('stage-grid').dataset.layout = layout;
+      document.querySelectorAll('[data-stage-layout]').forEach(btn => {
+        btn.setAttribute('aria-selected', String(btn.dataset.stageLayout === layout));
+      });
+      persistState();
+      requestAnimationFrame(() => renderPrompterStage({ preserveLine: true }));
+    }
+
+    function setFocusMode(enabled) {
+      state.focusMode = Boolean(enabled);
+      document.body.classList.toggle('focus-mode', state.focusMode);
+      const btn = document.getElementById('focus-toggle');
+      if (btn) btn.setAttribute('aria-pressed', String(state.focusMode));
+      persistState();
+      requestAnimationFrame(() => renderPrompterStage({ preserveLine: true }));
+    }
+
+    function adjustScale(delta) {
+      state.scale = Math.round(Math.min(1.5, Math.max(0.8, state.scale + delta)) * 100) / 100;
+      persistState();
+      renderPrompterStage({ preserveLine: true });
+    }
+
+    /* ========================================================================
+       PERSONAS SYSTEM (CREATE, EDIT, DUPLICATE, EXTRACT, ARCHIVE, DELETE, RESELECT)
+       ======================================================================== */
+    function populateFontSelect(selectEl, selectedId) {
+      selectEl.replaceChildren();
+      for (const f of FONT_CATALOG) {
+        const opt = document.createElement('option');
+        opt.value = f.id;
+        opt.textContent = `${f.label} — ${f.meta}`;
+        if (f.id === selectedId) opt.selected = true;
+        selectEl.appendChild(opt);
+      }
+    }
+
+    function populateKeySelect(selectEl, selectedId) {
+      selectEl.replaceChildren();
+      const defOpt = document.createElement('option');
+      defOpt.value = 'default';
+      defOpt.textContent = 'Default Global Key (or Local Synthesis)';
+      selectEl.appendChild(defOpt);
+
+      const noneOpt = document.createElement('option');
+      noneOpt.value = 'none';
+      noneOpt.textContent = 'Local Synthesis Only (Offline)';
+      selectEl.appendChild(noneOpt);
+
+      for (const k of apiKeys) {
+        const opt = document.createElement('option');
+        opt.value = k.id;
+        opt.textContent = `${k.name} (${k.provider})`;
+        selectEl.appendChild(opt);
+      }
+      selectEl.value = [...selectEl.options].some(o => o.value === selectedId) ? selectedId : 'default';
+    }
+
+    function renderQuickPersonaSwitcher() {
+      const sel = document.getElementById('quick-persona-select');
+      const countBadge = document.getElementById('nav-personas-count');
+      const activeList = state.personas.filter(p => !p.archived);
+      countBadge.textContent = String(activeList.length);
+
+      sel.replaceChildren();
+      if (activeList.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = 'No Active Persona (Studio Default)';
+        sel.appendChild(opt);
+        return;
+      }
+
+      for (const p of activeList) {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = p.name;
+        if (p.id === state.activePersonaId) opt.selected = true;
+        sel.appendChild(opt);
+      }
+    }
+
+    function activatePersona(personaId, announce = true) {
+      const target = state.personas.find(p => p.id === personaId);
+      if (!target) return;
+      target.archived = false;
+      state.activePersonaId = target.id;
+      state.editingPersonaId = target.id;
+      state.personaHistory = [target.id, ...state.personaHistory.filter(id => id !== target.id)].slice(0, 8);
+      persistState();
+      renderQuickPersonaSwitcher();
+      updateEngineIndicator();
+      renderPrompterStage({ preserveLine: true });
+      if (state.nav === 'personas') renderPersonasView();
+      if (announce) showToast(`Active persona: ${target.name}`);
+    }
+
+    function loadPersonaIntoEditor(persona) {
+      const title = document.getElementById('persona-editor-title');
+      const badge = document.getElementById('persona-editor-badge');
+      populateFontSelect(document.getElementById('pf-font'), persona?.fontId || 'geist');
+      populateKeySelect(document.getElementById('pf-key'), persona?.linkedApiKeyId || 'default');
+
+      if (!persona) {
+        title.textContent = 'Create New Persona';
+        badge.textContent = 'New';
+        document.getElementById('pf-id').value = '';
+        document.getElementById('pf-name').value = '';
+        document.getElementById('pf-desc').value = '';
+        document.getElementById('pf-color').value = '#f5f5f4';
+        document.getElementById('pf-base-size').value = '38';
+        document.getElementById('pf-base-size-val').textContent = '38';
+        document.getElementById('pf-focus-size').value = '58';
+        document.getElementById('pf-focus-size-val').textContent = '58';
+        document.getElementById('pf-lh').value = '1.34';
+        document.getElementById('pf-lh-val').textContent = '1.34';
+        document.getElementById('pf-kb').value = '';
+        document.getElementById('pf-kb-count').textContent = '0 chars';
+        document.getElementById('pf-prompt').value = '';
+        return;
+      }
+
+      title.textContent = `Edit Persona`;
+      badge.textContent = persona.id === state.activePersonaId ? 'Active' : (persona.archived ? 'Archived' : 'Saved');
+      document.getElementById('pf-id').value = persona.id;
+      document.getElementById('pf-name').value = persona.name;
+      document.getElementById('pf-desc').value = persona.description || '';
+      document.getElementById('pf-color').value = persona.textColor || '#f5f5f4';
+      document.getElementById('pf-base-size').value = String(persona.baseFontSize || 38);
+      document.getElementById('pf-base-size-val').textContent = String(persona.baseFontSize || 38);
+      document.getElementById('pf-focus-size').value = String(persona.focusFontSize || 58);
+      document.getElementById('pf-focus-size-val').textContent = String(persona.focusFontSize || 58);
+      document.getElementById('pf-lh').value = String(persona.lineHeight || 1.34);
+      document.getElementById('pf-lh-val').textContent = Number(persona.lineHeight || 1.34).toFixed(2);
+      document.getElementById('pf-kb').value = persona.knowledgeBase || '';
+      document.getElementById('pf-kb-count').textContent = `${(persona.knowledgeBase || '').length} chars`;
+      document.getElementById('pf-prompt').value = persona.systemPrompt || '';
+    }
+
+    function renderPersonasView() {
+      document.getElementById('filter-active-personas').setAttribute('aria-selected', String(state.personaFilter === 'active'));
+      document.getElementById('filter-archived-personas').setAttribute('aria-selected', String(state.personaFilter === 'archived'));
+
+      // Render Recent Persona History chips for instant 1-click reselect
+      const historyWrap = document.getElementById('persona-history-chips');
+      const historyBar = document.getElementById('persona-history-bar');
+      historyWrap.replaceChildren();
+      const recentPersonas = state.personaHistory
+        .map(id => state.personas.find(p => p.id === id))
+        .filter(Boolean);
+
+      if (recentPersonas.length === 0) {
+        historyBar.hidden = true;
+      } else {
+        historyBar.hidden = false;
+        for (const p of recentPersonas) {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'btn btn-ghost';
+          chip.setAttribute('aria-pressed', String(p.id === state.activePersonaId));
+          chip.textContent = p.id === state.activePersonaId ? `${p.name} (Active)` : p.name;
+          chip.addEventListener('click', () => activatePersona(p.id));
+          historyWrap.appendChild(chip);
+        }
+      }
+
+      // Render Roster Cards or Clean Empty State
+      const listWrap = document.getElementById('personas-list-wrap');
+      listWrap.replaceChildren();
+
+      const filtered = state.personas.filter(p => state.personaFilter === 'archived' ? p.archived : !p.archived);
+      if (filtered.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-state';
+        const h = document.createElement('h3');
+        h.style.margin = '0';
+        h.textContent = state.personaFilter === 'archived' ? 'No archived personas' : 'No active personas yet';
+        const sub = document.createElement('p');
+        sub.className = 'section-sub';
+        sub.textContent = state.personaFilter === 'archived'
+          ? 'Archive any persona you are not currently using to keep your live roster focused.'
+          : 'Create a custom persona with its own optical font settings, knowledge base, and style prompt.';
+        const btnRow = document.createElement('div');
+        btnRow.style.display = 'flex';
+        btnRow.style.gap = '8px';
+
+        const createBtn = document.createElement('button');
+        createBtn.type = 'button';
+        createBtn.className = 'btn btn-primary';
+        createBtn.textContent = '+ Create Persona';
+        createBtn.addEventListener('click', () => {
+          state.editingPersonaId = '';
+          loadPersonaIntoEditor(null);
+          document.getElementById('pf-name').focus();
+        });
+        btnRow.appendChild(createBtn);
+
+        if (state.personas.length === 0) {
+          const restoreBtn = document.createElement('button');
+          restoreBtn.type = 'button';
+          restoreBtn.className = 'btn';
+          restoreBtn.textContent = 'Restore Starter Personas';
+          restoreBtn.addEventListener('click', () => {
+            state.personas = structuredClone(DEFAULT_PERSONAS);
+            state.activePersonaId = state.personas[0].id;
+            state.editingPersonaId = state.activePersonaId;
+            persistState();
+            renderQuickPersonaSwitcher();
+            renderPersonasView();
+            showToast('Starter personas restored');
+          });
+          btnRow.appendChild(restoreBtn);
+        }
+
+        empty.append(h, sub, btnRow);
+        listWrap.appendChild(empty);
+      } else {
+        const grid = document.createElement('div');
+        grid.className = 'personas-cards';
+        grid.id = 'personas-cards';
+
+        for (const p of filtered) {
+          const isActive = p.id === state.activePersonaId;
+          const fontObj = getFontObj(p.fontId);
+          const card = document.createElement('article');
+          card.className = 'persona-card';
+          card.dataset.active = String(isActive);
+
+          const head = document.createElement('div');
+          head.className = 'persona-card-head';
+          const titleBox = document.createElement('div');
+          const h3 = document.createElement('h3');
+          h3.className = 'persona-name';
+          h3.textContent = p.name;
+          const desc = document.createElement('p');
+          desc.className = 'persona-desc';
+          desc.textContent = p.description || 'Custom teleprompter persona';
+          titleBox.append(h3, desc);
+          head.appendChild(titleBox);
+
+          if (isActive) {
+            const badge = document.createElement('span');
+            badge.className = 'active-badge';
+            badge.textContent = 'Active';
+            head.appendChild(badge);
+          }
+
+          const specs = document.createElement('div');
+          specs.className = 'persona-specs';
+          for (const label of [`${fontObj.label}`, `${p.baseFontSize}px / ${p.focusFontSize}px Focus`, `LH ${Number(p.lineHeight).toFixed(2)}`]) {
+            const chip = document.createElement('span');
+            chip.className = 'spec-chip';
+            chip.textContent = label;
+            specs.appendChild(chip);
+          }
+
+          const kbPreview = document.createElement('p');
+          kbPreview.className = 'persona-kb-preview';
+          kbPreview.textContent = p.knowledgeBase ? p.knowledgeBase : 'No domain knowledge notes added yet.';
+
+          const actions = document.createElement('div');
+          actions.className = 'persona-actions';
+
+          const setBtn = document.createElement('button');
+          setBtn.type = 'button';
+          setBtn.className = 'btn';
+          setBtn.setAttribute('aria-pressed', String(isActive));
+          setBtn.textContent = isActive ? 'Active on Stage' : 'Set as Active';
+          setBtn.disabled = isActive;
+          setBtn.addEventListener('click', () => activatePersona(p.id));
+
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'btn btn-ghost';
+          editBtn.textContent = 'Edit';
+          editBtn.addEventListener('click', () => {
+            state.editingPersonaId = p.id;
+            loadPersonaIntoEditor(p);
+            document.getElementById('pf-name').focus();
+          });
+
+          const dupBtn = document.createElement('button');
+          dupBtn.type = 'button';
+          dupBtn.className = 'btn btn-ghost';
+          dupBtn.textContent = 'Duplicate';
+          dupBtn.addEventListener('click', () => duplicatePersona(p.id));
+
+          const extBtn = document.createElement('button');
+          extBtn.type = 'button';
+          extBtn.className = 'btn btn-ghost';
+          extBtn.textContent = 'Extract';
+          extBtn.addEventListener('click', () => openExtractPersonaModal(p));
+
+          const archBtn = document.createElement('button');
+          archBtn.type = 'button';
+          archBtn.className = 'btn btn-ghost';
+          archBtn.textContent = p.archived ? 'Restore' : 'Archive';
+          archBtn.addEventListener('click', () => toggleArchivePersona(p.id));
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn btn-ghost';
+          delBtn.textContent = 'Delete';
+          delBtn.addEventListener('click', () => confirmDeletePersona(p));
+
+          actions.append(setBtn, editBtn, dupBtn, extBtn, archBtn, delBtn);
+          card.append(head, specs, kbPreview, actions);
+          grid.appendChild(card);
+        }
+        listWrap.appendChild(grid);
+      }
+
+      const editingTarget = state.personas.find(p => p.id === state.editingPersonaId) || null;
+      loadPersonaIntoEditor(editingTarget);
+    }
+
+    function savePersonaFromForm(makeActive) {
+      const idField = document.getElementById('pf-id').value;
+      const name = document.getElementById('pf-name').value.trim();
+      if (!name) return;
+
+      const payload = {
+        id: idField || `p-${Date.now()}`,
+        name,
+        description: document.getElementById('pf-desc').value.trim(),
+        fontId: document.getElementById('pf-font').value,
+        textColor: document.getElementById('pf-color').value,
+        baseFontSize: Number(document.getElementById('pf-base-size').value) || 38,
+        focusFontSize: Number(document.getElementById('pf-focus-size').value) || 58,
+        fontWeight: 500,
+        lineHeight: Number(document.getElementById('pf-lh').value) || 1.34,
+        linkedApiKeyId: document.getElementById('pf-key').value,
+        knowledgeBase: document.getElementById('pf-kb').value.trim(),
+        systemPrompt: document.getElementById('pf-prompt').value.trim(),
+        archived: false,
+        updatedAt: Date.now()
+      };
+
+      const existingIdx = state.personas.findIndex(p => p.id === payload.id);
+      if (existingIdx >= 0) {
+        payload.fontWeight = state.personas[existingIdx].fontWeight || 500;
+        payload.archived = makeActive ? false : state.personas[existingIdx].archived;
+        state.personas[existingIdx] = payload;
+      } else {
+        state.personas.unshift(payload);
+      }
+
+      state.editingPersonaId = payload.id;
+      if (makeActive || !state.activePersonaId) {
+        activatePersona(payload.id, false);
+        showToast(`Saved and activated "${payload.name}"`);
+      } else {
+        persistState();
+        renderQuickPersonaSwitcher();
+        renderPersonasView();
+        renderPrompterStage({ preserveLine: true });
+        showToast(`Saved "${payload.name}"`);
+      }
+    }
+
+    function duplicatePersona(id) {
+      const orig = state.personas.find(p => p.id === id);
+      if (!orig) return;
+      const copy = {
+        ...structuredClone(orig),
+        id: `p-${Date.now()}`,
+        name: `${orig.name} (Copy)`,
+        archived: false,
+        updatedAt: Date.now()
+      };
+      state.personas.unshift(copy);
+      state.editingPersonaId = copy.id;
+      persistState();
+      renderQuickPersonaSwitcher();
+      renderPersonasView();
+      showToast(`Duplicated "${orig.name}"`);
+    }
+
+    function toggleArchivePersona(id) {
+      const p = state.personas.find(item => item.id === id);
+      if (!p) return;
+      p.archived = !p.archived;
+      if (p.archived && state.activePersonaId === p.id) {
+        state.activePersonaId = state.personas.find(item => !item.archived)?.id || '';
+      }
+      persistState();
+      renderQuickPersonaSwitcher();
+      renderPersonasView();
+      renderPrompterStage({ preserveLine: true });
+      showToast(p.archived ? `Archived "${p.name}"` : `Restored "${p.name}"`);
+    }
+
+    function confirmDeletePersona(persona) {
+      openModal({
+        title: `Delete "${persona.name}"?`,
+        body: 'This permanently removes this persona, its font profile, and its knowledge base from local storage.',
+        actions: [
+          { label: 'Cancel', className: 'btn btn-ghost', onClick: closeModal },
+          {
+            label: 'Delete Permanently',
+            className: 'btn btn-primary',
+            onClick: () => {
+              state.personas = state.personas.filter(p => p.id !== persona.id);
+              state.personaHistory = state.personaHistory.filter(id => id !== persona.id);
+              if (state.activePersonaId === persona.id) {
+                state.activePersonaId = state.personas.find(p => !p.archived)?.id || '';
+              }
+              if (state.editingPersonaId === persona.id) {
+                state.editingPersonaId = state.activePersonaId;
+              }
+              persistState();
+              closeModal();
+              renderQuickPersonaSwitcher();
+              renderPersonasView();
+              renderPrompterStage({ preserveLine: true });
+              showToast(`Deleted "${persona.name}"`);
+            }
+          }
+        ]
+      });
+    }
+
+    function openExtractPersonaModal(persona) {
+      const fontObj = getFontObj(persona.fontId);
+      openModal({
+        title: `Extract from "${persona.name}"`,
+        body: `Pull typography settings (${fontObj.label}, ${persona.baseFontSize}px/${persona.focusFontSize}px) or knowledge base (${(persona.knowledgeBase || '').length} chars) into a clean persona, the Studio scratchpad, or your clipboard.`,
+        actions: [
+          { label: 'Close', className: 'btn btn-ghost', onClick: closeModal },
+          {
+            label: 'Copy Knowledge',
+            className: 'btn',
+            onClick: async () => {
+              await copyTextSafe(persona.knowledgeBase || '');
+              closeModal();
+              showToast('Copied knowledge base to clipboard');
+            }
+          },
+          {
+            label: 'Fonts → Studio',
+            className: 'btn',
+            onClick: () => {
+              state.studio.fontId = persona.fontId;
+              state.studio.baseFontSize = persona.baseFontSize;
+              state.studio.focusFontSize = persona.focusFontSize;
+              state.studio.lineHeight = persona.lineHeight;
+              state.studio.textColor = persona.textColor;
+              persistState();
+              closeModal();
+              switchNav('studio');
+              showToast('Loaded typography profile into Studio');
+            }
+          },
+          {
+            label: 'Extract New Persona',
+            className: 'btn btn-primary',
+            onClick: () => {
+              const extracted = {
+                id: `p-${Date.now()}`,
+                name: `${persona.name} · Extracted`,
+                description: `Extracted from ${persona.name}`,
+                fontId: persona.fontId,
+                baseFontSize: persona.baseFontSize,
+                focusFontSize: persona.focusFontSize,
+                fontWeight: persona.fontWeight || 500,
+                lineHeight: persona.lineHeight,
+                textColor: persona.textColor,
+                knowledgeBase: persona.knowledgeBase,
+                systemPrompt: persona.systemPrompt,
+                linkedApiKeyId: persona.linkedApiKeyId || 'default',
+                archived: false,
+                updatedAt: Date.now()
+              };
+              state.personas.unshift(extracted);
+              state.editingPersonaId = extracted.id;
+              persistState();
+              closeModal();
+              renderQuickPersonaSwitcher();
+              renderPersonasView();
+              showToast(`Extracted "${extracted.name}"`);
+            }
+          }
+        ]
+      });
+    }
+
+    /* ========================================================================
+       FONTS & KNOWLEDGE STUDIO + GLOBAL API KEY MANAGER
+       ======================================================================== */
+    function renderStudioView() {
+      // Font picker swatches
+      const fontGrid = document.getElementById('studio-font-grid');
+      fontGrid.replaceChildren();
+      for (const f of FONT_CATALOG) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'font-option-btn';
+        btn.style.fontFamily = f.stack;
+        btn.setAttribute('aria-pressed', String(state.studio.fontId === f.id));
+        const nameSpan = document.createElement('span');
+        nameSpan.style.fontSize = '0.92rem';
+        nameSpan.style.fontWeight = '600';
+        nameSpan.textContent = f.label;
+        const metaSpan = document.createElement('span');
+        metaSpan.className = 'font-option-meta';
+        metaSpan.textContent = f.meta;
+        btn.append(nameSpan, metaSpan);
+        btn.addEventListener('click', () => {
+          state.studio.fontId = f.id;
+          persistState();
+          renderStudioView();
+        });
+        fontGrid.appendChild(btn);
+      }
+
+      // Color swatches
+      const colorRow = document.getElementById('studio-color-row');
+      colorRow.replaceChildren();
+      for (const tone of COLOR_TONES) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'color-swatch-btn';
+        btn.setAttribute('aria-pressed', String(state.studio.textColor === tone.value));
+        const dot = document.createElement('span');
+        dot.className = 'swatch-dot';
+        dot.style.background = tone.value;
+        const lbl = document.createElement('span');
+        lbl.textContent = tone.label;
+        btn.append(dot, lbl);
+        btn.addEventListener('click', () => {
+          state.studio.textColor = tone.value;
+          persistState();
+          renderStudioView();
+        });
+        colorRow.appendChild(btn);
+      }
+
+      // Sliders & live optical preview
+      document.getElementById('st-size').value = String(state.studio.baseFontSize);
+      document.getElementById('st-size-val').textContent = String(state.studio.baseFontSize);
+      document.getElementById('st-focus-size').value = String(state.studio.focusFontSize);
+      document.getElementById('st-focus-size-val').textContent = String(state.studio.focusFontSize);
+      document.getElementById('st-weight').value = String(state.studio.fontWeight);
+      document.getElementById('st-weight-val').textContent = String(state.studio.fontWeight);
+      document.getElementById('st-lh').value = String(state.studio.lineHeight);
+      document.getElementById('st-lh-val').textContent = Number(state.studio.lineHeight).toFixed(2);
+
+      const focusToggle = document.getElementById('studio-preview-focus-toggle');
+      focusToggle.setAttribute('aria-pressed', String(Boolean(state.studio.previewFocus)));
+
+      updateStudioLivePreview();
+
+      // Knowledge base editor
+      const kbArea = document.getElementById('studio-kb-textarea');
+      if (document.activeElement !== kbArea) {
+        kbArea.value = state.studio.knowledgeDraft || '';
+      }
+      updateStudioKbStats();
+
+      // API Key list
+      renderApiKeyList();
+    }
+
+    function updateStudioLivePreview() {
+      const fontObj = getFontObj(state.studio.fontId);
+      const px = state.studio.previewFocus ? state.studio.focusFontSize : state.studio.baseFontSize;
+      const box = document.getElementById('studio-live-preview');
+      const l2 = document.getElementById('studio-preview-line-2');
+      box.style.fontFamily = fontObj.stack;
+      box.style.fontSize = `${px}px`;
+      box.style.fontWeight = String(state.studio.fontWeight);
+      box.style.lineHeight = String(state.studio.lineHeight);
+      box.style.letterSpacing = '-0.02em';
+      l2.style.color = state.studio.textColor;
+    }
+
+    function updateStudioKbStats() {
+      const text = document.getElementById('studio-kb-textarea').value || '';
+      const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+      document.getElementById('studio-kb-stats').textContent = `${text.length.toLocaleString()} chars · ${words.toLocaleString()} words`;
+    }
+
+    function openStudioExtractModal() {
+      const activeP = getActivePersona();
+      const draftKb = document.getElementById('studio-kb-textarea').value.trim();
+      const fontObj = getFontObj(state.studio.fontId);
+
+      const actions = [
+        { label: 'Cancel', className: 'btn btn-ghost', onClick: closeModal }
+      ];
+
+      if (activeP) {
+        actions.push({
+          label: `Update "${activeP.name}"`,
+          className: 'btn',
+          onClick: () => {
+            activeP.fontId = state.studio.fontId;
+            activeP.baseFontSize = state.studio.baseFontSize;
+            activeP.focusFontSize = state.studio.focusFontSize;
+            activeP.fontWeight = state.studio.fontWeight;
+            activeP.lineHeight = state.studio.lineHeight;
+            activeP.textColor = state.studio.textColor;
+            if (draftKb) activeP.knowledgeBase = draftKb;
+            activeP.updatedAt = Date.now();
+            persistState();
+            closeModal();
+            renderPrompterStage({ preserveLine: true });
+            showToast(`Updated "${activeP.name}" with Studio typography & knowledge`);
+          }
+        });
+      }
+
+      actions.push({
+        label: 'Create New Persona',
+        className: 'btn btn-primary',
+        onClick: () => {
+          const created = {
+            id: `p-${Date.now()}`,
+            name: `${fontObj.label} Briefing`,
+            description: 'Extracted from Fonts & Knowledge Studio',
+            fontId: state.studio.fontId,
+            baseFontSize: state.studio.baseFontSize,
+            focusFontSize: state.studio.focusFontSize,
+            fontWeight: state.studio.fontWeight,
+            lineHeight: state.studio.lineHeight,
+            textColor: state.studio.textColor,
+            knowledgeBase: draftKb,
+            systemPrompt: 'Reply clearly in 1-2 short spoken sentences grounded in the knowledge base.',
+            linkedApiKeyId: 'default',
+            archived: false,
+            updatedAt: Date.now()
+          };
+          state.personas.unshift(created);
+          activatePersona(created.id, false);
+          closeModal();
+          switchNav('personas');
+          showToast(`Created & activated "${created.name}"`);
+        }
+      });
+
+      openModal({
+        title: 'Extract Studio Profile to Persona',
+        body: `Package ${fontObj.label} (${state.studio.baseFontSize}px stage / ${state.studio.focusFontSize}px focus) and ${draftKb.length.toLocaleString()} characters of Studio knowledge into a persona.`,
+        actions
+      });
+    }
+
+    function maskSecret(secret) {
+      if (!secret || secret.length < 8) return '••••••••';
+      return `${secret.slice(0, 4)}••••${secret.slice(-4)}`;
+    }
+
+    function renderApiKeyList() {
+      const wrap = document.getElementById('api-key-list');
+      wrap.replaceChildren();
+
+      if (apiKeys.length === 0) {
+        const note = document.createElement('p');
+        note.className = 'section-sub';
+        note.style.fontSize = '0.84rem';
+        note.textContent = 'No API keys stored. Add an OpenAI, Groq, or Anthropic key above for live LLM generation — or run key-free with built-in local synthesis.';
+        wrap.appendChild(note);
+        return;
+      }
+
+      for (const k of apiKeys) {
+        const row = document.createElement('div');
+        row.className = 'key-row';
+        row.dataset.default = String(Boolean(k.isDefault));
+
+        const meta = document.createElement('div');
+        meta.className = 'key-meta';
+        const title = document.createElement('div');
+        title.className = 'key-title';
+        title.textContent = k.name;
+        if (k.isDefault) {
+          const badge = document.createElement('span');
+          badge.className = 'active-badge';
+          badge.textContent = 'Default';
+          title.appendChild(badge);
+        }
+        const sub = document.createElement('span');
+        sub.className = 'key-sub';
+        sub.textContent = `${k.provider.toUpperCase()} · ${maskSecret(k.secret)}`;
+        meta.append(title, sub);
+
+        const actions = document.createElement('div');
+        actions.style.display = 'flex';
+        actions.style.gap = '6px';
+
+        if (!k.isDefault) {
+          const defBtn = document.createElement('button');
+          defBtn.type = 'button';
+          defBtn.className = 'btn btn-ghost';
+          defBtn.textContent = 'Set Default';
+          defBtn.addEventListener('click', () => {
+            apiKeys.forEach(item => { item.isDefault = item.id === k.id; });
+            persistKeys();
+            updateEngineIndicator();
+            renderApiKeyList();
+            showToast(`Default key set to "${k.name}"`);
+          });
+          actions.appendChild(defBtn);
+        }
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn btn-ghost';
+        delBtn.textContent = 'Delete';
+        delBtn.addEventListener('click', () => {
+          apiKeys = apiKeys.filter(item => item.id !== k.id);
+          if (apiKeys.length > 0 && !apiKeys.some(item => item.isDefault)) {
+            apiKeys[0].isDefault = true;
+          }
+          persistKeys();
+          updateEngineIndicator();
+          renderApiKeyList();
+          showToast(`Erased key "${k.name}"`);
+        });
+        actions.appendChild(delBtn);
+
+        row.append(meta, actions);
+        wrap.appendChild(row);
+      }
+    }
+
+    /* ========================================================================
+       SECOND-SCREEN VIEWER MODE (?mode=viewer)
+       ======================================================================== */
+    async function setupViewerLinkPanel() {
+      const input = document.getElementById('viewer-link');
+      const status = document.getElementById('viewer-status');
+      const viewerUrl = new URL(location.href);
+      viewerUrl.searchParams.set('mode', 'viewer');
+      viewerUrl.hash = '';
+      input.value = viewerUrl.toString();
+
+      if (window.teleprompterDesktop?.getInfo) {
+        try {
+          const info = await window.teleprompterDesktop.getInfo();
+          if (info?.viewerUrl) {
+            input.value = info.viewerUrl;
+            status.textContent = 'Open this Wi-Fi URL on any phone, tablet, or second laptop on your network.';
+          }
+        } catch {}
+      }
+
+      document.getElementById('copy-viewer-link').addEventListener('click', async () => {
+        const ok = await copyTextSafe(input.value);
+        status.textContent = ok
+          ? 'Viewer link copied — open it in a second window or device to follow live.'
+          : 'Select and copy the viewer URL.';
+        showToast('Second-screen viewer link copied');
+      });
+    }
+
+    function applyIncomingViewerSnapshot(data) {
+      if (data?.type !== 'snapshot' || !Array.isArray(data.turns)) return;
+      state.turns = data.turns;
+      showStatus(data.listening ? 'Synced with main stage (live).' : 'Synced with main stage (idle).', Boolean(data.listening));
+      showPartial(data.partial || '');
+      const latest = data.turns[data.turns.length - 1];
+      if (latest) {
+        currentQuestion = latest.question;
+        currentReply = latest.answer || '';
+        prompterState = latest.complete ? 'ready' : 'drafting';
+      } else {
+        currentQuestion = '';
+        currentReply = '';
+        prompterState = 'idle';
+      }
+      renderPrompterStage({ preserveLine: true });
+    }
+
+    function initViewerMode() {
+      document.getElementById('primary-nav').hidden = true;
+      document.getElementById('quick-persona-select').hidden = true;
+      document.getElementById('audio-section').hidden = true;
+      document.getElementById('suggestions-tray').hidden = true;
+      document.getElementById('mode-badge').textContent = 'Second-Screen Viewer';
+      setStageLayout('teleprompter');
+      showStatus('Waiting for main stage…', false);
+
+      if (channel) {
+        channel.addEventListener('message', ({ data }) => applyIncomingViewerSnapshot(data));
+        channel.postMessage({ type: 'request-snapshot' });
+      }
+      if (typeof EventSource !== 'undefined') {
+        try {
+          const es = new EventSource('/viewer-events');
+          es.onmessage = ev => {
+            try { applyIncomingViewerSnapshot(JSON.parse(ev.data)); } catch {}
+          };
+          es.onerror = () => es.close();
+        } catch {}
+      }
+    }
+
+    /* ========================================================================
+       MODAL, TOAST & CLIPBOARD UTILITIES
+       ======================================================================== */
+    let lastFocusedBeforeModal = null;
+
+    function openModal({ title, body, htmlBody, actions }) {
+      lastFocusedBeforeModal = document.activeElement;
+      const backdrop = document.getElementById('modal-backdrop');
+      document.getElementById('modal-title').textContent = title;
+      const bodyEl = document.getElementById('modal-body');
+      bodyEl.replaceChildren();
+      if (htmlBody) {
+        bodyEl.appendChild(htmlBody);
+      } else {
+        bodyEl.textContent = body || '';
+      }
+
+      const actionsEl = document.getElementById('modal-actions');
+      actionsEl.replaceChildren();
+      for (const act of actions) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = act.className || 'btn';
+        b.textContent = act.label;
+        b.addEventListener('click', act.onClick);
+        actionsEl.appendChild(b);
+      }
+
+      backdrop.hidden = false;
+      actionsEl.lastElementChild?.focus();
+    }
+
+    function closeModal() {
+      const backdrop = document.getElementById('modal-backdrop');
+      if (backdrop.hidden) return;
+      backdrop.hidden = true;
+      if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function') {
+        lastFocusedBeforeModal.focus();
+      }
+    }
+
+    function showShortcutsModal() {
+      const list = document.createElement('div');
+      list.style.display = 'grid';
+      list.style.gap = '8px';
+      const rows = [
+        ['Space', 'Start / Pause live audio stream'],
+        ['F / Esc', 'Toggle or exit Focus Mode (48–72px, 2–3 lines)'],
+        ['↑ / ↓', 'Increase / decrease teleprompter font size'],
+        ['← / →', 'Step previous / next optical reading line'],
+        ['[ / ]', 'Switch previous / next active Persona'],
+        ['1 / 2 / 3', 'Switch Live Stage, Personas, Fonts & Knowledge']
+      ];
+      for (const [key, desc] of rows) {
+        const row = document.createElement('div');
+        row.style.display = 'flex';
+        row.style.justifyContent = 'space-between';
+        row.style.alignItems = 'center';
+        row.style.padding = '6px 0';
+        row.style.borderBottom = '1px solid var(--line-1)';
+        const k = document.createElement('span');
+        k.className = 'kbd-hint';
+        k.textContent = key;
+        const d = document.createElement('span');
+        d.style.fontSize = '0.86rem';
+        d.textContent = desc;
+        row.append(d, k);
+        list.appendChild(row);
+      }
+      openModal({
+        title: 'Keyboard Shortcuts',
+        htmlBody: list,
+        actions: [{ label: 'Done', className: 'btn btn-primary', onClick: closeModal }]
+      });
+    }
+
+    function showToast(message) {
+      const region = document.getElementById('toast-region');
+      const t = document.createElement('div');
+      t.className = 'toast';
+      t.textContent = message;
+      region.replaceChildren(t);
+      setTimeout(() => {
+        t.style.opacity = '0';
+        setTimeout(() => t.remove(), 200);
+      }, 2200);
+    }
+
+    async function copyTextSafe(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    /* ========================================================================
+       EVENT WIRING & FULL KEYBOARD ACCESSIBILITY
+       ======================================================================== */
+    function bindEvents() {
+      // Top navigation
+      document.querySelectorAll('.nav-tab').forEach(btn => {
+        btn.addEventListener('click', () => switchNav(btn.dataset.nav));
+      });
+
+      // Stage sub-tabs (Split / Teleprompter / Tab Audio)
+      document.querySelectorAll('[data-stage-layout]').forEach(btn => {
+        btn.addEventListener('click', () => setStageLayout(btn.dataset.stageLayout));
+      });
+
+      // Quick persona switcher
+      document.getElementById('quick-persona-select').addEventListener('change', e => {
+        if (e.target.value) activatePersona(e.target.value);
+      });
+
+      // Focus mode & HUD controls
+      document.getElementById('focus-toggle').addEventListener('click', () => setFocusMode(!state.focusMode));
+      document.getElementById('hud-exit-focus').addEventListener('click', () => setFocusMode(false));
+      document.getElementById('shortcuts-btn').addEventListener('click', showShortcutsModal);
+
+      // Font scale controls
+      document.getElementById('font-smaller').addEventListener('click', () => adjustScale(-0.1));
+      document.getElementById('font-larger').addEventListener('click', () => adjustScale(0.1));
+      document.getElementById('hud-font-smaller').addEventListener('click', () => adjustScale(-0.1));
+      document.getElementById('hud-font-larger').addEventListener('click', () => adjustScale(0.1));
+
+      // Line paging & auto-pace
+      document.getElementById('line-prev').addEventListener('click', () => stepLine(-1));
+      document.getElementById('line-next').addEventListener('click', () => stepLine(1));
+      document.getElementById('hud-prev-line').addEventListener('click', () => stepLine(-1));
+      document.getElementById('hud-next-line').addEventListener('click', () => stepLine(1));
+
+      const autoPaceBtn = document.getElementById('autopace-toggle');
+      autoPaceBtn.setAttribute('aria-pressed', String(state.autoPace));
+      autoPaceBtn.addEventListener('click', () => {
+        state.autoPace = !state.autoPace;
+        autoPaceBtn.setAttribute('aria-pressed', String(state.autoPace));
+        persistState();
+        if (state.autoPace) scheduleAutoPace();
+        else stopAutoPace();
+      });
+
+      // Audio capture & simulation triggers
+      document.getElementById('start-loopback').addEventListener('click', () => runSimulatedStream('loopback'));
+      document.getElementById('start-wasapi').addEventListener('click', startWindowsWasapiSession);
+      document.getElementById('start').addEventListener('click', () => runSimulatedStream('tab'));
+      document.getElementById('start-mic').addEventListener('click', startBrowserMicSession);
+      document.getElementById('stop').addEventListener('click', () => stopActiveSession());
+
+      if (window.teleprompterDesktop?.isDesktop) {
+        document.getElementById('mode-badge').textContent = 'Desktop Studio';
+        const pinBtn = document.getElementById('desktop-pin-btn');
+        const wasapiBtn = document.getElementById('start-wasapi');
+        pinBtn.hidden = false;
+        wasapiBtn.hidden = false;
+        pinBtn.addEventListener('click', async () => {
+          const pinned = await window.teleprompterDesktop.toggleAlwaysOnTop();
+          pinBtn.setAttribute('aria-pressed', String(Boolean(pinned)));
+          pinBtn.textContent = pinned ? 'Pinned Top' : 'Pin Top';
+          showToast(pinned ? 'Window pinned above video calls' : 'Window unpinned');
+        });
+      }
+      document.getElementById('hud-play-pause').addEventListener('click', () => {
+        if (activeSession) stopActiveSession();
+        else runSimulatedStream('loopback');
+      });
+
+      document.getElementById('next-sim-turn-btn').addEventListener('click', () => {
+        const sample = DEMO_TURNS[demoTurnIndex % DEMO_TURNS.length];
+        demoTurnIndex += 1;
+        streamQuestionAndReply(sample.question, sample.reply, sample.alternatives);
+      });
+
+      document.getElementById('copy-active-reply-btn').addEventListener('click', async () => {
+        if (!currentReply) return;
+        await copyTextSafe(currentReply);
+        showToast('Copied teleprompter reply');
+      });
+
+      document.getElementById('regenerate-suggestions-btn').addEventListener('click', () => {
+        const sample = DEMO_TURNS[(demoTurnIndex) % DEMO_TURNS.length];
+        currentSuggestions = [
+          ...buildLocalSuggestions(currentQuestion),
+          { id: `sug-alt-${Date.now()}`, tag: 'Alternative Cadence', text: sample.alternatives[0].text }
+        ];
+        renderSuggestions();
+        showToast('Refreshed suggested reply cards');
+      });
+
+      // Manual question / live prompt submission
+      document.getElementById('manual-ask-form').addEventListener('submit', e => {
+        e.preventDefault();
+        const input = document.getElementById('manual-question-input');
+        const q = input.value.trim();
+        if (!q) return;
+        input.value = '';
+        streamQuestionAndReply(q, null, null);
+      });
+
+      document.getElementById('export-transcript-btn').addEventListener('click', async () => {
+        const formatted = state.turns.map((t, i) => `[Turn ${i + 1}]\nHeard: ${t.question}\nReply: ${t.answer}`).join('\n\n');
+        await copyTextSafe(formatted);
+        showToast('Copied full transcript');
+      });
+
+      document.getElementById('clear-transcript-btn').addEventListener('click', () => {
+        state.turns = [];
+        currentQuestion = '';
+        currentReply = '';
+        prompterState = 'idle';
+        persistState();
+        renderTranscript();
+        renderPrompterStage({ preserveLine: false });
+        showToast('Cleared transcript');
+      });
+
+      // TTS & Viewer drawer
+      document.getElementById('tts-toggle').addEventListener('click', () => {
+        state.ttsEnabled = !state.ttsEnabled;
+        persistState();
+        renderTtsControls();
+        if (!state.ttsEnabled) stopSpeech();
+      });
+
+      document.getElementById('tts-rate').addEventListener('click', () => {
+        const nextIdx = (TTS_RATES.indexOf(state.ttsRate) + 1) % TTS_RATES.length;
+        state.ttsRate = TTS_RATES[nextIdx];
+        persistState();
+        renderTtsControls();
+      });
+
+      document.getElementById('tts-stop').addEventListener('click', stopSpeech);
+
+      document.getElementById('viewer-toggle-btn').addEventListener('click', e => {
+        const panel = document.getElementById('viewer-panel');
+        const open = panel.hidden;
+        panel.hidden = !open;
+        e.currentTarget.setAttribute('aria-expanded', String(open));
+      });
+
+      // Personas form & filters
+      document.getElementById('filter-active-personas').addEventListener('click', () => {
+        state.personaFilter = 'active';
+        renderPersonasView();
+      });
+      document.getElementById('filter-archived-personas').addEventListener('click', () => {
+        state.personaFilter = 'archived';
+        renderPersonasView();
+      });
+      document.getElementById('new-persona-btn').addEventListener('click', () => {
+        state.editingPersonaId = '';
+        loadPersonaIntoEditor(null);
+        document.getElementById('pf-name').focus();
+      });
+
+      document.getElementById('pf-base-size').addEventListener('input', e => {
+        document.getElementById('pf-base-size-val').textContent = e.target.value;
+      });
+      document.getElementById('pf-focus-size').addEventListener('input', e => {
+        document.getElementById('pf-focus-size-val').textContent = e.target.value;
+      });
+      document.getElementById('pf-lh').addEventListener('input', e => {
+        document.getElementById('pf-lh-val').textContent = Number(e.target.value).toFixed(2);
+      });
+      document.getElementById('pf-kb').addEventListener('input', e => {
+        document.getElementById('pf-kb-count').textContent = `${e.target.value.length} chars`;
+      });
+
+      document.getElementById('persona-form').addEventListener('submit', e => {
+        e.preventDefault();
+        savePersonaFromForm(true);
+      });
+      document.getElementById('pf-save-only-btn').addEventListener('click', () => {
+        if (document.getElementById('persona-form').reportValidity()) {
+          savePersonaFromForm(false);
+        }
+      });
+
+      // Studio events
+      const bindStudioRange = (id, prop, fmt = v => v) => {
+        document.getElementById(id).addEventListener('input', e => {
+          state.studio[prop] = Number(e.target.value);
+          document.getElementById(`${id}-val`).textContent = fmt(state.studio[prop]);
+          persistState();
+          updateStudioLivePreview();
+        });
+      };
+      bindStudioRange('st-size', 'baseFontSize');
+      bindStudioRange('st-focus-size', 'focusFontSize');
+      bindStudioRange('st-weight', 'fontWeight');
+      bindStudioRange('st-lh', 'lineHeight', v => Number(v).toFixed(2));
+
+      document.getElementById('studio-preview-focus-toggle').addEventListener('click', () => {
+        state.studio.previewFocus = !state.studio.previewFocus;
+        persistState();
+        renderStudioView();
+      });
+
+      document.getElementById('studio-apply-active-btn').addEventListener('click', () => {
+        const p = getActivePersona();
+        if (!p) {
+          openStudioExtractModal();
+          return;
+        }
+        p.fontId = state.studio.fontId;
+        p.baseFontSize = state.studio.baseFontSize;
+        p.focusFontSize = state.studio.focusFontSize;
+        p.fontWeight = state.studio.fontWeight;
+        p.lineHeight = state.studio.lineHeight;
+        p.textColor = state.studio.textColor;
+        persistState();
+        renderPrompterStage({ preserveLine: true });
+        showToast(`Applied typography to "${p.name}"`);
+      });
+
+      document.getElementById('studio-extract-persona-btn').addEventListener('click', openStudioExtractModal);
+      document.getElementById('studio-kb-to-persona-btn').addEventListener('click', openStudioExtractModal);
+
+      document.getElementById('studio-kb-textarea').addEventListener('input', e => {
+        state.studio.knowledgeDraft = e.target.value;
+        persistState();
+        updateStudioKbStats();
+      });
+
+      document.getElementById('studio-paste-btn').addEventListener('click', async () => {
+        try {
+          const text = await navigator.clipboard.readText();
+          if (text) {
+            const area = document.getElementById('studio-kb-textarea');
+            area.value = area.value ? `${area.value}\n\n${text}` : text;
+            state.studio.knowledgeDraft = area.value;
+            persistState();
+            updateStudioKbStats();
+            showToast('Imported text from clipboard');
+          } else {
+            showToast('Clipboard is empty');
+          }
+        } catch {
+          document.getElementById('studio-kb-textarea').focus();
+          showToast('Press Ctrl+V / Cmd+V in the editor to paste');
+        }
+      });
+
+      document.getElementById('studio-file-input').addEventListener('change', async e => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const text = await file.text();
+        const area = document.getElementById('studio-kb-textarea');
+        area.value = text;
+        state.studio.knowledgeDraft = text;
+        persistState();
+        updateStudioKbStats();
+        e.target.value = '';
+        showToast(`Imported "${file.name}"`);
+      });
+
+      document.getElementById('studio-clear-kb-btn').addEventListener('click', () => {
+        const area = document.getElementById('studio-kb-textarea');
+        if (!area.value) return;
+        openModal({
+          title: 'Clear Studio Knowledge Scratchpad?',
+          body: 'This clears the scratchpad editor (saved personas are unaffected).',
+          actions: [
+            { label: 'Cancel', className: 'btn btn-ghost', onClick: closeModal },
+            {
+              label: 'Clear Scratchpad',
+              className: 'btn btn-primary',
+              onClick: () => {
+                area.value = '';
+                state.studio.knowledgeDraft = '';
+                persistState();
+                updateStudioKbStats();
+                closeModal();
+                showToast('Cleared Studio scratchpad');
+              }
+            }
+          ]
+        });
+      });
+
+      // Global API Key Manager events
+      document.getElementById('ak-provider').addEventListener('change', e => {
+        document.getElementById('ak-custom-row').hidden = e.target.value !== 'custom';
+      });
+
+      document.getElementById('ak-toggle-vis').addEventListener('click', e => {
+        const input = document.getElementById('ak-secret');
+        const reveal = input.type === 'password';
+        input.type = reveal ? 'text' : 'password';
+        e.currentTarget.textContent = reveal ? 'Hide' : 'Show';
+      });
+
+      document.getElementById('api-key-form').addEventListener('submit', e => {
+        e.preventDefault();
+        const name = document.getElementById('ak-name').value.trim();
+        const provider = document.getElementById('ak-provider').value;
+        const secret = document.getElementById('ak-secret').value.trim();
+        if (!name || !secret) return;
+
+        const isFirst = apiKeys.length === 0;
+        apiKeys.unshift({
+          id: `key-${Date.now()}`,
+          name,
+          provider,
+          baseUrl: document.getElementById('ak-baseurl').value.trim(),
+          model: document.getElementById('ak-model').value.trim(),
+          secret,
+          isDefault: isFirst,
+          createdAt: Date.now()
+        });
+        persistKeys();
+        document.getElementById('ak-name').value = '';
+        document.getElementById('ak-secret').value = '';
+        updateEngineIndicator();
+        renderApiKeyList();
+        showToast(`Saved "${name}" locally`);
+      });
+
+      document.getElementById('wipe-all-keys-btn').addEventListener('click', () => {
+        if (apiKeys.length === 0) {
+          showToast('No saved keys to erase');
+          return;
+        }
+        openModal({
+          title: 'Erase all saved API keys?',
+          body: 'All API keys stored in this browser will be permanently wiped immediately.',
+          actions: [
+            { label: 'Cancel', className: 'btn btn-ghost', onClick: closeModal },
+            {
+              label: 'Erase All Keys',
+              className: 'btn btn-primary',
+              onClick: () => {
+                apiKeys = [];
+                persistKeys();
+                updateEngineIndicator();
+                renderApiKeyList();
+                closeModal();
+                showToast('Erased all stored API keys');
+              }
+            }
+          ]
+        });
+      });
+
+      document.getElementById('modal-backdrop').addEventListener('click', e => {
+        if (e.target === e.currentTarget) closeModal();
+      });
+
+      // Global Keyboard Shortcuts
+      window.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+          const modalOpen = !document.getElementById('modal-backdrop').hidden;
+          if (modalOpen) {
+            e.preventDefault();
+            closeModal();
+            return;
+          }
+          if (state.focusMode) {
+            e.preventDefault();
+            setFocusMode(false);
+            return;
+          }
+        }
+
+        const tag = document.activeElement?.tagName;
+        const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable;
+        if (isTyping || e.metaKey || e.ctrlKey) return;
+
+        if (e.code === 'Space') {
+          if (tag === 'BUTTON') return; // allow native button space activation when focused
+          e.preventDefault();
+          if (activeSession) stopActiveSession();
+          else runSimulatedStream('loopback');
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          adjustScale(0.08);
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          adjustScale(-0.08);
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          stepLine(-1);
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          stepLine(1);
+        } else if (e.key === 'f' || e.key === 'F') {
+          e.preventDefault();
+          setFocusMode(!state.focusMode);
+        } else if (e.key === '[' || e.key === ']') {
+          const activeList = state.personas.filter(p => !p.archived);
+          if (activeList.length > 1) {
+            e.preventDefault();
+            const idx = activeList.findIndex(p => p.id === state.activePersonaId);
+            const nextIdx = e.key === ']'
+              ? (idx + 1) % activeList.length
+              : (idx - 1 + activeList.length) % activeList.length;
+            activatePersona(activeList[nextIdx].id);
+          }
+        } else if (e.key === '1' && !state.focusMode) {
+          switchNav('stage');
+        } else if (e.key === '2' && !state.focusMode) {
+          switchNav('personas');
+        } else if (e.key === '3' && !state.focusMode) {
+          switchNav('studio');
+        } else if (e.key === '?') {
+          e.preventDefault();
+          showShortcutsModal();
+        }
+      });
+
+      let resizeRaf = 0;
+      window.addEventListener('resize', () => {
+        cancelAnimationFrame(resizeRaf);
+        resizeRaf = requestAnimationFrame(() => renderPrompterStage({ preserveLine: true }));
+      });
+
+      window.addEventListener('pagehide', () => {
+        if (activeSession) stopActiveSession();
+      });
+
+      if (channel && !viewerMode) {
+        channel.addEventListener('message', ({ data }) => {
+          if (data?.type === 'request-snapshot') broadcastSnapshot();
+        });
+      }
+    }
+
+    /* ========================================================================
+       BOOT
+       ======================================================================== */
+    function init() {
+      bindEvents();
+      renderTtsControls();
+      renderQuickPersonaSwitcher();
+      updateEngineIndicator();
+      setStageLayout(state.stageLayout || 'split');
+
+      if (!('speechSynthesis' in window)) {
+        const ttsBtn = document.getElementById('tts-toggle');
+        ttsBtn.disabled = true;
+        ttsBtn.textContent = 'Headphones: Unavailable';
+      }
+
+      if (viewerMode) {
+        initViewerMode();
+      } else {
+        setupViewerLinkPanel();
+        document.body.classList.toggle('focus-mode', state.focusMode);
+        document.getElementById('focus-toggle').setAttribute('aria-pressed', String(state.focusMode));
+        renderTranscript();
+        renderPrompterStage({ preserveLine: false });
+        renderSuggestions();
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>
