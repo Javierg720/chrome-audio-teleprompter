@@ -35,12 +35,12 @@ jobs:
         with:
           name: Chrome-Audio-Teleprompter-Windows-x64
           path: |
-            dist/*.exe
+            dist/Chrome-Audio-Teleprompter-*.exe
 
       - name: Publish GitHub Release on Tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/*.exe
+            dist/Chrome-Audio-Teleprompter-*.exe
           generate_release_notes: true

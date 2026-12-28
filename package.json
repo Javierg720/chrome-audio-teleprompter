@@ -9,7 +9,7 @@
   "scripts": {
     "start": "electron .",
     "pack:win-local": "npx --yes @electron/packager . ChromeAudioTeleprompter --platform=win32 --arch=x64 --out=dist --overwrite --ignore=\"^/(dist|\\.git|\\.github|\\.vercel)\"",
-    "dist:win": "electron-builder --win nsis portable --x64"
+    "dist:win": "electron-builder --win nsis portable --x64 --publish never"
   },
   "devDependencies": {
     "electron": "^33.3.1",
