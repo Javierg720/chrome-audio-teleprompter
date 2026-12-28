@@ -1,8 +1,8 @@
 {
   "name": "chrome-audio-teleprompter",
   "productName": "Chrome Audio Teleprompter",
-  "version": "1.0.0",
-  "description": "Minimalistic optical live audio-to-text teleprompter with Personas, Fonts & Knowledge Studio, and Windows WASAPI loopback.",
+  "version": "1.1.0",
+  "description": "Simple, zero-learning-curve live audio-to-text teleprompter with editable Personas, auto-detected API keys, and optical Focus Mode.",
   "main": "electron/main.js",
   "author": "Javier",
   "license": "MIT",
